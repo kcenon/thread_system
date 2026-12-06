@@ -28,7 +28,7 @@ This document provides comprehensive performance benchmarks for the thread_syste
 - **Peak Throughput**: 13.0M jobs/second (theoretical maximum)
 - **Production Throughput**: 1.16M jobs/second (standard pool, 10 workers)
 - **Typed Pool**: 1.24M jobs/second (6.9% faster with priority scheduling)
-- **Lock-free Queue**: 4x faster than mutex (71 μs vs 291 μs)
+- **Lock-free Queue**: Non-blocking MPMC progress (`lock_free = true`); 2.4–16.2M dequeue+enqueue pairs/s in `queue_contention_benchmark` (1–16 threads, Apple Silicon arm64)
 - **Adaptive Queue**: Up to 7.7x performance improvement when beneficial
 
 ---
@@ -71,7 +71,7 @@ Benchmarked on Apple M1 (8-core) @ 3.2GHz, 16GB, macOS Sonoma.
 | **Typed Pool Throughput** | 1.24M jobs/s | 6 workers, 3 types | 6.9% faster |
 | **Job Scheduling Latency** | 77 ns | Standard pool | Reliable baseline |
 | **Adaptive Queue Latency** | 96-580 ns | Variable | Auto-optimized |
-| **Lock-free Queue Speed** | 71 μs/op | MPMC queue | 4x faster than mutex |
+| **Lock-free Queue Throughput** | 2.4–16.2M pairs/s | MPMC queue (1–16 threads) | Non-blocking progress (`queue_contention_benchmark`); slower than `job_queue` in raw throughput |
 | **Memory Baseline** | <1 MB | Standard pool | Minimal overhead |
 | **Scalability Efficiency** | 96% | 8 workers | Excellent scaling |
 
@@ -96,12 +96,12 @@ Benchmarked on Apple M1 (8-core) @ 3.2GHz, 16GB, macOS Sonoma.
 
 **Automatic Optimization Based on Contention**:
 
-| Contention Level | Strategy Selected | Latency | vs Mutex-only | Benefit |
-|-----------------|-------------------|---------|---------------|---------|
-| **Low** (1-2 threads) | Mutex | 96 ns | Baseline | Optimal for low load |
-| **Medium** (4 threads) | Adaptive | 142 ns | +8.2% faster | Balanced performance |
-| **High** (8+ threads) | Lock-free | 320 ns | +37% faster | Scales under contention |
-| **Variable Load** | Auto-switching | Dynamic | Optimized | Automatic |
+| Contention Level | Strategy Selected | Characteristics | Notes |
+|-----------------|-------------------|-----------------|-------|
+| **Low** (1-2 threads) | Mutex | Blocking wait, exact `size()` | Highest raw throughput in `queue_contention_benchmark` |
+| **Medium** (4 threads) | Adaptive | Runtime mode evaluation | Balances exact-size and non-blocking modes |
+| **High** (8+ threads) | Lock-free | Non-blocking (`lock_free = true`) | Avoids mutex blocking; raw throughput remains lower than `job_queue` on Apple Silicon arm64 (2.4–4.0M vs 9.1–10.3M pairs/s) |
+| **Variable Load** | Auto-switching | Dynamic | Automatic mode switching |
 
 **Key Insight**: Adaptive queues provide automatic optimization without configuration.
 
@@ -166,9 +166,9 @@ Medium Contention (4 threads)
 └─ Reason: Balanced approach
 
 High Contention (8+ threads)
-├─ Uses: Lock-free queue
-├─ Latency: 320 ns
-└─ Reason: Scales better under contention (still 37% faster)
+├─ Uses: Lock-free queue (when non-blocking progress is preferred)
+├─ Throughput: 2.4–4.0M pairs/s (`queue_contention_benchmark`, Apple Silicon arm64)
+└─ Reason: Non-blocking progress guarantee without mutex contention (note: `job_queue` still achieves 9.1–10.3M pairs/s in raw throughput)
 ```
 
 ---

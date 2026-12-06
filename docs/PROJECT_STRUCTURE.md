@@ -322,7 +322,7 @@ thread_system/
 - CAS operations
 - Node pooling
 
-**Performance**: 4x faster than mutex-based queues
+**Characteristics**: Non-blocking MPMC progress (`lock_free = true`) with per-thread hazard reclamation; see `queue_contention_benchmark` for throughput comparison with `job_queue`
 
 ---
 
