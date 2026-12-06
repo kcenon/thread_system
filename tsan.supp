@@ -1,0 +1,15 @@
+# ThreadSanitizer suppressions for kcenon/thread_system
+#
+# Prebuilt libc++.so.1 on Ubuntu 24.04 (LLVM 18) is not compiled with
+# -fsanitize=thread. When a worker thread releases the last reference to a
+# std::promise shared state inside uninstrumented libc++.so.1 while the
+# waiting thread is leaving std::future::get() / condition_variable::wait(),
+# TSan cannot observe the internal refcount release/acquire synchronization
+# and reports a false-positive data race on operator delete.
+#
+# Narrowing the suppression to libc++'s internal promise/future shared-state
+# teardown frames lets ExecutorAdapterTest, UnifiedSubmitTest, and
+# FuturePromiseTest continue running under TSan without silencing races in
+# thread_system code. See issue #759.
+race:std::__1::promise<*>::~promise
+race:std::__1::__assoc_sub_state
