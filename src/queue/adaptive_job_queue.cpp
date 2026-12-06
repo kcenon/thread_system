@@ -94,8 +94,7 @@ auto adaptive_job_queue::enqueue(std::unique_ptr<job>&& j) -> common::VoidResult
         : lockfree_queue_->enqueue(std::move(j));
 
     if (result.is_ok()) {
-        std::lock_guard<std::mutex> lock(stats_mutex_);
-        ++stats_.enqueue_count;
+        enqueue_count_.fetch_add(1, std::memory_order_relaxed);
     }
 
     return result;
@@ -125,8 +124,7 @@ auto adaptive_job_queue::dequeue() -> common::Result<std::unique_ptr<job>> {
     }
 
     if (result.is_ok()) {
-        std::lock_guard<std::mutex> lock(stats_mutex_);
-        ++stats_.dequeue_count;
+        dequeue_count_.fetch_add(1, std::memory_order_relaxed);
     }
 
     return result;
@@ -156,8 +154,7 @@ auto adaptive_job_queue::try_dequeue() -> common::Result<std::unique_ptr<job>> {
     }
 
     if (result.is_ok()) {
-        std::lock_guard<std::mutex> lock(stats_mutex_);
-        ++stats_.dequeue_count;
+        dequeue_count_.fetch_add(1, std::memory_order_relaxed);
     }
 
     return result;
@@ -264,6 +261,8 @@ auto adaptive_job_queue::get_stats() const -> stats {
 
     // Create a copy of stats with updated time
     stats result = stats_;
+    result.enqueue_count = enqueue_count_.load(std::memory_order_relaxed);
+    result.dequeue_count = dequeue_count_.load(std::memory_order_relaxed);
 
     // Add current mode time
     auto now = std::chrono::steady_clock::now();
@@ -446,10 +445,9 @@ auto adaptive_job_queue::determine_mode_for_balanced() const -> mode {
     // For balanced policy, use heuristics based on recent activity
     // Current simple heuristic: prefer lock-free for high throughput
 
-    std::lock_guard<std::mutex> lock(stats_mutex_);
-
     // If we've processed a lot of jobs, prefer lock-free for performance
-    uint64_t total_ops = stats_.enqueue_count + stats_.dequeue_count;
+    uint64_t total_ops = enqueue_count_.load(std::memory_order_relaxed) +
+                         dequeue_count_.load(std::memory_order_relaxed);
     if (total_ops > 10000) {
         return mode::lock_free;
     }
