@@ -75,8 +75,8 @@ public:
     /**
      * @brief Destructor
      *
-     * Drains the queue and reclaims all nodes. Thread-safe even if other
-     * threads are still accessing the queue (they will get errors).
+     * Drains the queue and reclaims all nodes. No other thread may use the
+     * queue during or after destruction; nothing rejects such a call.
      */
     ~lockfree_job_queue();
 
@@ -86,20 +86,45 @@ public:
     lockfree_job_queue(lockfree_job_queue&&) = delete;
     lockfree_job_queue& operator=(lockfree_job_queue&&) = delete;
 
+    /// Retry budget of enqueue(std::unique_ptr<job>&&).
+    static constexpr int default_enqueue_retries = 1000;
+
     /**
      * @brief Enqueues a job into the queue (thread-safe)
      *
      * @param job Unique pointer to the job to enqueue
      * @return common::VoidResult Success or error
      *
-     * @note Wait-free operation (bounded number of steps)
-     * @note Takes ownership of the job pointer
-     * @note Never blocks, always makes progress
+     * Equivalent to enqueue(std::move(job), default_enqueue_retries).
+     *
+     * Ownership: on success the queue owns the job and @p job is null. On
+     * any error the job is not consumed and @p job still owns it, so the
+     * caller can retry or dispose of it. This matches job_queue::enqueue().
+     *
+     * @note Lock-free with a bounded retry: under sustained contention it
+     *       gives up with error_code::queue_busy instead of looping forever.
+     * @note May back off with a short sleep between retries.
      *
      * Time Complexity: O(1) amortized
      * Memory Ordering: seq_cst on tail_, release when linking the node
      */
-    [[nodiscard]] auto enqueue(std::unique_ptr<job>&& job) -> common::VoidResult;
+    [[nodiscard]] auto enqueue(std::unique_ptr<job>&& job) -> common::VoidResult {
+        return enqueue(std::move(job), default_enqueue_retries);
+    }
+
+    /**
+     * @brief Enqueues a job with an explicit retry budget (thread-safe)
+     *
+     * @param job Unique pointer to the job to enqueue
+     * @param max_retries Number of attempts to link the job before giving up.
+     *        With 0 the call fails with error_code::queue_busy without
+     *        linking the job.
+     * @return common::VoidResult Success or error
+     *
+     * Same ownership contract as enqueue(std::unique_ptr<job>&&): the job
+     * stays with the caller on error.
+     */
+    [[nodiscard]] auto enqueue(std::unique_ptr<job>&& job, int max_retries) -> common::VoidResult;
 
     /**
      * @brief Dequeues a job from the queue (thread-safe)
@@ -343,9 +368,6 @@ private:
 
     // Statistics (for monitoring, relaxed memory order)
     mutable std::atomic<std::size_t> approximate_size_{0};
-
-    // Shutdown flag for safe destruction
-    std::atomic<bool> shutdown_{false};
 };
 
 }  // namespace detail
