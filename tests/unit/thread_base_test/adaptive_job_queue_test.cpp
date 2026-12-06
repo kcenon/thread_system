@@ -529,3 +529,22 @@ TEST_F(AdaptiveJobQueueTest, ConcurrentAccuracyGuards) {
 
     EXPECT_EQ(guard_created.load(), num_threads * ops_per_thread);
 }
+
+// Issue #774: migration must not destroy a job that the target queue rejects.
+// After stop() the mutex queue rejects every job, so a job migrated from the
+// lock-free queue has to stay in that queue, as it would without migration.
+TEST_F(AdaptiveJobQueueTest, MigrationAfterStopKeepsRejectedJob) {
+    adaptive_job_queue queue(adaptive_job_queue::policy::manual);
+    ASSERT_FALSE(queue.switch_mode(adaptive_job_queue::mode::lock_free).is_err());
+
+    auto alive = std::make_shared<int>(0);  // referenced by the job's callback
+    ASSERT_FALSE(queue.enqueue(std::make_unique<callback_job>(
+        [alive]() -> kcenon::common::VoidResult { return kcenon::common::ok(); })).is_err());
+    ASSERT_EQ(alive.use_count(), 2);
+
+    queue.stop();
+    ASSERT_FALSE(queue.switch_mode(adaptive_job_queue::mode::mutex).is_err());
+
+    EXPECT_EQ(alive.use_count(), 2) << "the job was destroyed during migration";
+    EXPECT_FALSE(queue.empty());
+}
