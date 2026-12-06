@@ -86,11 +86,12 @@ auto lockfree_job_queue::enqueue(std::unique_ptr<job>&& job_ptr) -> common::Void
         return common::error_info{static_cast<int>(error_code::invalid_argument), "Cannot enqueue null job", "thread_system"};
     }
 
-    // Acquire node from pool (reuses retired nodes, falls back to new)
-    node* new_node = pool_->acquire(std::move(job_ptr));
-
     // Acquire hazard pointer guard for tail protection (uses safe memory ordering)
     safe_hazard_guard hp_tail;
+
+    // Acquire node from pool (reuses retired nodes, falls back to new).
+    // The pop borrows hp_tail to protect the free list head against ABA.
+    node* new_node = pool_->acquire(std::move(job_ptr), hp_tail);
 
     // Limit retries to prevent infinite loop during concurrent mode switching
     constexpr int MAX_RETRIES = 1000;
@@ -143,8 +144,11 @@ auto lockfree_job_queue::enqueue(std::unique_ptr<job>&& job_ptr) -> common::Void
         }
     }
 
-    // If we exhausted retries, return node to pool and report error
-    pool_->release(new_node);
+    // If we exhausted retries, give the node back and report error.
+    // It goes through hazard pointer reclamation, not straight to the pool:
+    // a thread inside node_pool::acquire() may still protect it as the list
+    // head, and pushing it back now would reintroduce the ABA.
+    retire_node(new_node);
     return common::error_info{static_cast<int>(error_code::queue_busy), "Queue is busy, retry later", "thread_system"};
 }
 
