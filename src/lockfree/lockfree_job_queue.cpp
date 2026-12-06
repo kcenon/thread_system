@@ -304,16 +304,15 @@ auto lockfree_job_queue::size() const -> std::size_t {
 void lockfree_job_queue::retire_node(node* n) {
     if (!n) return;
 
-    // Capture pool by shared_ptr so the closure remains valid even if the
-    // queue is destroyed before the hazard pointer domain reclaims this node
-    std::shared_ptr<node_pool> pool = pool_;
-
+    // The domain keeps the pool alive through the shared_ptr, so the node
+    // can be returned to it even if the queue is destroyed before the node is
+    // reclaimed. A function pointer and a shared_ptr copy need no allocation.
     safe_hazard_pointer_domain::instance().retire(
         n,
-        [pool](void* ptr) {
-            pool->release(static_cast<node*>(ptr));
-        }
-    );
+        [](void* object, void* context) {
+            static_cast<node_pool*>(context)->release(static_cast<node*>(object));
+        },
+        pool_);
 }
 
 }  // namespace kcenon::thread::detail

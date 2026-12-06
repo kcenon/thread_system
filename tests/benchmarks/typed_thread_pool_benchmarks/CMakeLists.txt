@@ -17,11 +17,6 @@ add_executable(typed_scheduling_benchmark
 #    typed_lockfree_benchmark.cpp
 #)
 
-# Queue comparison benchmark
-add_executable(queue_comparison_benchmark
-    queue_comparison_benchmark.cpp
-)
-
 # Typed scheduling benchmark with Google Benchmark
 add_executable(typed_scheduling_benchmark_google
     typed_scheduling_benchmark_google.cpp
@@ -30,7 +25,6 @@ add_executable(typed_scheduling_benchmark_google
 # Set common properties for all priority benchmarks
 set(TYPED_BENCHMARK_TARGETS
     typed_scheduling_benchmark
-    queue_comparison_benchmark
     typed_scheduling_benchmark_google
 )
 
@@ -43,8 +37,7 @@ foreach(target ${TYPED_BENCHMARK_TARGETS})
     endif()
     
     # Add Google Benchmark for benchmarks
-    if(target STREQUAL "typed_scheduling_benchmark_google" OR 
-       target STREQUAL "queue_comparison_benchmark")
+    if(target STREQUAL "typed_scheduling_benchmark_google")
         target_link_libraries(${target} PRIVATE benchmark::benchmark)
     endif()
     
@@ -72,17 +65,9 @@ add_custom_target(run_typed_thread_pool_benchmarks
     COMMENT "Running typed thread pool benchmarks..."
 )
 
-# Add run target for queue comparison benchmarks
-add_custom_target(run_queue_comparison_benchmarks
-    COMMAND queue_comparison_benchmark
-    DEPENDS typed_thread_pool_benchmarks_target
-    WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/bin
-    COMMENT "Running queue comparison benchmarks..."
-)
-
 # Add run target for all typed benchmarks
 add_custom_target(run_all_typed_benchmarks
-    COMMAND queue_comparison_benchmark
+    COMMAND typed_scheduling_benchmark_google
     DEPENDS typed_thread_pool_benchmarks_target
     WORKING_DIRECTORY ${CMAKE_BINARY_DIR}/bin
     COMMENT "Running all typed thread pool benchmarks..."
