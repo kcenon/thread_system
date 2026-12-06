@@ -19,7 +19,6 @@
 #include <memory>
 #include <mutex>
 #include <thread>
-#include <unordered_set>
 #include <vector>
 
 namespace kcenon::thread {
@@ -54,6 +53,7 @@ public:
         }
         next.store(nullptr, std::memory_order_relaxed);
         active.store(false, std::memory_order_relaxed);
+        reserved.store(false, std::memory_order_relaxed);
     }
 
     /**
@@ -115,7 +115,11 @@ public:
 
     // Linked list for global registry
     std::atomic<safe_hazard_pointer_record*> next{nullptr};
+    /// A guard holds this record
     std::atomic<bool> active{false};
+    /// A thread keeps this record for its own guards (see
+    /// safe_hazard_pointer_domain); other threads do not acquire it
+    std::atomic<bool> reserved{false};
 
 private:
     std::array<std::atomic<void*>, MAX_HAZARD_POINTERS> hazard_pointers_;
@@ -124,15 +128,36 @@ private:
 /**
  * @brief Global Hazard Pointer Domain Manager
  *
- * Manages all thread-local hazard pointer records centrally.
- * Reclamation is safe when callers follow the ordering contract documented
- * on safe_hazard_pointer_record.
+ * Owns the hazard pointer records of all threads and reclaims retired
+ * objects. Reclamation is safe when callers follow the ordering contract
+ * documented on safe_hazard_pointer_record.
  *
- * Thread-safe and lock-free for acquire/release operations.
+ * Per-thread state. Each thread keeps, in a thread-local cache,
+ * - the records it has reserved, so that acquire() does not walk the global
+ *   record list, and
+ * - the objects it has retired, so that retire() takes no lock.
+ *
+ * A retired object is reclaimed by the thread that retired it, during one of
+ * its later retire() or collect() calls. When a thread exits, the objects it
+ * has not reclaimed are handed to the domain and are reclaimed by whichever
+ * thread collects next.
+ *
+ * acquire(), release() and retire() are lock-free, except that retire()
+ * takes a mutex when the calling thread is already running its thread-local
+ * destructors.
  */
 class safe_hazard_pointer_domain {
 public:
     using retire_callback = std::function<void(void*)>;
+
+    /**
+     * @brief Reclaims a retired object
+     * @param object The pointer that was retired
+     * @param context The pointer held by the context passed to retire()
+     *
+     * Must not throw. May call retire().
+     */
+    using reclaim_function = void (*)(void* object, void* context);
 
     /**
      * @brief Get singleton instance
@@ -146,50 +171,39 @@ public:
      * @brief Acquire a hazard pointer record for current thread
      * @return Pointer to acquired record
      *
-     * Lock-free acquisition with proper memory ordering.
+     * Uses one of the records reserved for the calling thread when one is
+     * free, which is a single uncontended compare-exchange. Falls back to
+     * the global record list when the thread holds more guards at once than
+     * it has reserved records, or while it runs its thread-local destructors.
      */
     safe_hazard_pointer_record* acquire() {
-        // 1. Try to reuse an inactive record first
-        safe_hazard_pointer_record* p = head_.load(std::memory_order_acquire);
-        while (p != nullptr) {
-            bool expected = false;
-            if (p->active.compare_exchange_strong(
-                    expected, true,
-                    std::memory_order_acq_rel,
-                    std::memory_order_relaxed)) {
-                // Clear hazard pointers immediately after acquiring to avoid
-                // stale pointers from previous use affecting collect()
-                p->clear(0);
-                p->clear(1);
-                active_count_.fetch_add(1, std::memory_order_relaxed);
-                return p;
+        if (thread_cache* cache = local_cache()) {
+            for (auto& record : cache->records) {
+                if (record == nullptr) {
+                    record = reserve_record();
+                }
+                // The flag is atomic although the record is reserved: a guard
+                // may be moved to and released by another thread.
+                bool expected = false;
+                if (record->active.compare_exchange_strong(
+                        expected, true,
+                        std::memory_order_acq_rel,
+                        std::memory_order_relaxed)) {
+                    record->clear(0);
+                    record->clear(1);
+                    return record;
+                }
             }
-            p = p->next.load(std::memory_order_acquire);
         }
-
-        // 2. Create new record (constructor already clears hazard pointers)
-        auto* new_record = new safe_hazard_pointer_record();
-        new_record->active.store(true, std::memory_order_relaxed);
-
-        // 3. Add to list (lock-free)
-        safe_hazard_pointer_record* old_head;
-        do {
-            old_head = head_.load(std::memory_order_relaxed);
-            new_record->next.store(old_head, std::memory_order_relaxed);
-        } while (!head_.compare_exchange_weak(
-            old_head, new_record,
-            std::memory_order_release,
-            std::memory_order_relaxed));
-
-        active_count_.fetch_add(1, std::memory_order_relaxed);
-        return new_record;
+        return acquire_unreserved();
     }
 
     /**
      * @brief Release a hazard pointer record
      * @param record Record to release
      *
-     * Clears all hazard pointers and marks record as inactive.
+     * Clears all hazard pointers and marks record as inactive. May be called
+     * from a thread other than the one that acquired the record.
      */
     void release(safe_hazard_pointer_record* record) noexcept {
         if (record == nullptr) {
@@ -199,81 +213,221 @@ public:
         record->clear(0);
         record->clear(1);
         record->active.store(false, std::memory_order_release);
-        active_count_.fetch_sub(1, std::memory_order_relaxed);
     }
 
     /**
      * @brief Retire a pointer for later reclamation
      * @param p Pointer to retire
+     * @param reclaim Function that reclaims the object
+     * @param context Kept alive until the object is reclaimed; its pointer
+     *        is passed to @p reclaim
+     *
+     * Does not allocate, apart from the growth of the thread's retired list.
+     * Triggers a collection of the calling thread's retired objects when
+     * their number reaches the threshold.
+     *
+     * The domain takes over the object: retiring an address again before it
+     * has been reclaimed runs @p reclaim twice, like a double delete.
+     */
+    void retire(void* p, reclaim_function reclaim, std::shared_ptr<void> context = nullptr) {
+        if (p == nullptr || reclaim == nullptr) {
+            return;
+        }
+
+        retired_entry entry{p, reclaim, std::move(context)};
+        retired_count_.fetch_add(1, std::memory_order_relaxed);
+
+        thread_cache* cache = local_cache();
+        if (cache == nullptr) {
+            // The thread's cache is gone: retire() was called from a
+            // destructor that runs during thread exit.
+            std::lock_guard<std::mutex> lock(orphan_mutex_);
+            orphans_.push_back(std::move(entry));
+            orphan_count_.store(orphans_.size(), std::memory_order_relaxed);
+            return;
+        }
+
+        cache->retired.push_back(std::move(entry));
+        if (cache->retired.size() >= collect_threshold()) {
+            collect_local(*cache, false);
+        }
+    }
+
+    /**
+     * @brief Retire a pointer with a std::function deleter
+     * @param p Pointer to retire
      * @param deleter Deletion callback
      *
-     * Thread-safe. Triggers collection when threshold is reached.
-     * Handles duplicate addresses by removing old entries (memory reuse scenario).
+     * Allocates to store the callback. Prefer the overload that takes a
+     * reclaim_function on a hot path.
      */
     void retire(void* p, retire_callback deleter) {
         if (p == nullptr) {
             return;
         }
 
-        bool should_collect = false;
-        {
-            std::lock_guard<std::mutex> lock(retire_mutex_);
-
-            // Remove any existing entry with the same address to handle memory reuse.
-            // This can happen when memory is freed and reallocated to the same address.
-            // In this case, the old entry's deleter must NOT be called since the memory
-            // is now occupied by a new valid object.
-            auto it = std::remove_if(retired_list_.begin(), retired_list_.end(),
-                [p](const auto& entry) { return entry.first == p; });
-            if (it != retired_list_.end()) {
-                size_t removed = std::distance(it, retired_list_.end());
-                retired_list_.erase(it, retired_list_.end());
-                retired_count_.fetch_sub(removed, std::memory_order_relaxed);
-            }
-
-            retired_list_.emplace_back(p, std::move(deleter));
-            retired_count_.fetch_add(1, std::memory_order_relaxed);
-
-            // Check threshold inside lock to avoid race
-            size_t threshold = get_adaptive_threshold();
-            should_collect = (retired_count_.load(std::memory_order_relaxed) >= threshold);
-        }
-
-        // Trigger collection after releasing lock to avoid deadlock
-        if (should_collect) {
-            collect();
-        }
+        auto callback = std::make_shared<retire_callback>(std::move(deleter));
+        retire(
+            p,
+            [](void* object, void* context) {
+                auto& stored = *static_cast<retire_callback*>(context);
+                if (stored) {
+                    stored(object);
+                }
+            },
+            std::move(callback));
     }
 
     /**
      * @brief Collect reclaimable objects
      *
-     * Scans all hazard pointers and deletes objects that
-     * are not protected.
+     * Scans all hazard pointers and reclaims the unprotected objects among
+     * those retired by the calling thread and those left behind by threads
+     * that have exited. Objects retired by other running threads are not
+     * visible here.
      */
     void collect() {
-        std::lock_guard<std::mutex> lock(retire_mutex_);
-        collect_internal();
+        if (thread_cache* cache = local_cache()) {
+            collect_local(*cache, true);
+            return;
+        }
+
+        // Called during thread exit: work on the orphans only.
+        thread_cache temporary;
+        collect_local(temporary, true);
+        abandon(temporary);
     }
 
     /**
-     * @brief Get current retired count
+     * @brief Get the number of retired objects that are not reclaimed yet
+     *
+     * Counts all threads. The value is a snapshot and may be stale.
      */
     [[nodiscard]] size_t retired_count() const noexcept {
         return retired_count_.load(std::memory_order_relaxed);
     }
 
     /**
-     * @brief Get active thread count
+     * @brief Get the number of records currently held by a guard
+     *
+     * Walks the record list; meant for diagnostics and tests.
      */
     [[nodiscard]] size_t active_count() const noexcept {
-        return active_count_.load(std::memory_order_relaxed);
+        size_t count = 0;
+        for (auto* p = head_.load(std::memory_order_acquire); p != nullptr;
+             p = p->next.load(std::memory_order_acquire)) {
+            if (p->active.load(std::memory_order_relaxed)) {
+                ++count;
+            }
+        }
+        return count;
+    }
+
+    /**
+     * @brief Get the number of records created so far
+     *
+     * Records are reused and never freed before the domain is destroyed, so
+     * this grows only when more records are in use at once than ever before.
+     */
+    [[nodiscard]] size_t record_count() const noexcept {
+        return record_count_.load(std::memory_order_relaxed);
     }
 
 private:
+    /// Records a thread reserves; covers the two guards of a queue dequeue.
+    static constexpr size_t RESERVED_RECORDS_PER_THREAD = 2;
+
+    struct retired_entry {
+        void* object;
+        reclaim_function reclaim;
+        std::shared_ptr<void> context;
+    };
+
+    /**
+     * @brief State of one thread, reached through local_cache()
+     */
+    struct thread_cache {
+        std::array<safe_hazard_pointer_record*, RESERVED_RECORDS_PER_THREAD> records{};
+        std::vector<retired_entry> retired;
+        std::vector<retired_entry> scanning;  ///< entries taken out by a collection
+        std::vector<void*> hazards;           ///< scratch for the hazard snapshot
+        bool collecting{false};
+    };
+
+    /**
+     * @brief Where a thread finds its cache
+     *
+     * Trivially destructible, so it stays readable while and after the
+     * thread's other thread-local objects are destroyed.
+     */
+    struct thread_slot {
+        thread_cache* cache{nullptr};
+        bool destroyed{false};
+    };
+
+    static thread_slot& local_slot() noexcept {
+        static thread_local thread_slot slot;
+        return slot;
+    }
+
+    /// Set when the singleton is destroyed; trivially destructible.
+    static std::atomic<bool>& domain_destroyed() noexcept {
+        static std::atomic<bool> destroyed{false};
+        return destroyed;
+    }
+
+    /// Hands the thread's state back to the domain when the thread exits.
+    struct thread_cache_owner {
+        thread_cache cache;
+
+        ~thread_cache_owner() {
+            thread_slot& slot = local_slot();
+            slot.cache = nullptr;
+            slot.destroyed = true;
+
+            // A thread that outlives the singleton has nobody to hand to.
+            if (!domain_destroyed().load(std::memory_order_acquire)) {
+                instance().abandon(cache);
+            }
+        }
+    };
+
+    /**
+     * @brief The calling thread's cache, or nullptr once it is destroyed
+     */
+    static thread_cache* local_cache() {
+        thread_slot& slot = local_slot();
+        if (slot.cache != nullptr) {
+            return slot.cache;
+        }
+        if (slot.destroyed) {
+            return nullptr;
+        }
+
+        static thread_local thread_cache_owner owner;
+        slot.cache = &owner.cache;
+        return slot.cache;
+    }
+
     safe_hazard_pointer_domain() = default;
 
     ~safe_hazard_pointer_domain() {
+        // Force reclaim what exited threads left behind. A reclaim function
+        // may retire again, so take the list out before running them.
+        while (true) {
+            std::vector<retired_entry> remaining;
+            {
+                std::lock_guard<std::mutex> lock(orphan_mutex_);
+                remaining.swap(orphans_);
+            }
+            if (remaining.empty()) {
+                break;
+            }
+            for (auto& entry : remaining) {
+                entry.reclaim(entry.object, entry.context.get());
+            }
+        }
+
         // Delete all records
         auto* p = head_.load(std::memory_order_relaxed);
         while (p != nullptr) {
@@ -282,12 +436,7 @@ private:
             p = next;
         }
 
-        // Force delete remaining retired objects
-        for (auto& [ptr, deleter] : retired_list_) {
-            if (deleter && ptr) {
-                deleter(ptr);
-            }
-        }
+        domain_destroyed().store(true, std::memory_order_release);
     }
 
     // Prevent copying
@@ -295,70 +444,210 @@ private:
     safe_hazard_pointer_domain& operator=(const safe_hazard_pointer_domain&) = delete;
 
     /**
-     * @brief Collect reclaimable objects (internal, lock held)
+     * @brief Add a new record to the global list (lock-free)
      */
-    void collect_internal() {
-        if (retired_list_.empty()) {
+    void link_record(safe_hazard_pointer_record* record) {
+        safe_hazard_pointer_record* old_head = head_.load(std::memory_order_relaxed);
+        do {
+            record->next.store(old_head, std::memory_order_relaxed);
+        } while (!head_.compare_exchange_weak(
+            old_head, record,
+            std::memory_order_release,
+            std::memory_order_relaxed));
+
+        record_count_.fetch_add(1, std::memory_order_relaxed);
+    }
+
+    /**
+     * @brief Reserve a record for the calling thread
+     *
+     * Reuses a record that no thread has reserved and no guard holds, for
+     * example one left by a thread that has exited, or creates one.
+     */
+    safe_hazard_pointer_record* reserve_record() {
+        for (auto* p = head_.load(std::memory_order_acquire); p != nullptr;
+             p = p->next.load(std::memory_order_acquire)) {
+            bool expected = false;
+            if (!p->reserved.compare_exchange_strong(
+                    expected, true,
+                    std::memory_order_acq_rel,
+                    std::memory_order_relaxed)) {
+                continue;
+            }
+            if (!p->active.load(std::memory_order_acquire)) {
+                return p;
+            }
+            // Still held by a guard: leave it to that guard.
+            p->reserved.store(false, std::memory_order_release);
+        }
+
+        auto* record = new safe_hazard_pointer_record();
+        record->reserved.store(true, std::memory_order_relaxed);
+        link_record(record);
+        return record;
+    }
+
+    /**
+     * @brief Acquire a record that no thread has reserved
+     */
+    safe_hazard_pointer_record* acquire_unreserved() {
+        for (auto* p = head_.load(std::memory_order_acquire); p != nullptr;
+             p = p->next.load(std::memory_order_acquire)) {
+            if (p->reserved.load(std::memory_order_acquire)) {
+                continue;
+            }
+            bool expected = false;
+            if (!p->active.compare_exchange_strong(
+                    expected, true,
+                    std::memory_order_acq_rel,
+                    std::memory_order_relaxed)) {
+                continue;
+            }
+            if (p->reserved.load(std::memory_order_acquire)) {
+                // A thread reserved it in the meantime: give it back.
+                p->active.store(false, std::memory_order_release);
+                continue;
+            }
+            // Clear hazard pointers immediately after acquiring to avoid
+            // stale pointers from previous use affecting a collection
+            p->clear(0);
+            p->clear(1);
+            return p;
+        }
+
+        // Create new record (constructor already clears hazard pointers)
+        auto* record = new safe_hazard_pointer_record();
+        record->active.store(true, std::memory_order_relaxed);
+        link_record(record);
+        return record;
+    }
+
+    /**
+     * @brief Take back the state of a thread that exits
+     *
+     * Reclaim functions are not run here: they would run while the thread's
+     * thread-local objects are being destroyed.
+     */
+    void abandon(thread_cache& cache) {
+        for (auto& record : cache.records) {
+            if (record != nullptr) {
+                record->reserved.store(false, std::memory_order_release);
+                record = nullptr;
+            }
+        }
+
+        if (cache.retired.empty()) {
             return;
         }
 
-        // Gather all currently protected pointers
-        // IMPORTANT: Check ALL records, not just active ones, to avoid race condition
-        // where a record is being reused while we're scanning.
-        // The hazard pointer value is set before active=true, so we must check
-        // the pointer value itself, not the active flag.
-        std::unordered_set<void*> hazards;
-        hazards.reserve(active_count_.load(std::memory_order_relaxed) *
-                        safe_hazard_pointer_record::MAX_HAZARD_POINTERS);
+        std::lock_guard<std::mutex> lock(orphan_mutex_);
+        for (auto& entry : cache.retired) {
+            orphans_.push_back(std::move(entry));
+        }
+        cache.retired.clear();
+        orphan_count_.store(orphans_.size(), std::memory_order_relaxed);
+    }
 
-        safe_hazard_pointer_record* p = head_.load(std::memory_order_acquire);
-        while (p != nullptr) {
-            // Check all records regardless of active status to avoid race condition
+    /**
+     * @brief Move the objects left by exited threads into @p entries
+     * @param wait Block for the orphan list instead of skipping it when
+     *        another thread holds it
+     */
+    void adopt_orphans(std::vector<retired_entry>& entries, bool wait) {
+        if (orphan_count_.load(std::memory_order_relaxed) == 0) {
+            return;
+        }
+
+        std::unique_lock<std::mutex> lock(orphan_mutex_, std::defer_lock);
+        if (wait) {
+            lock.lock();
+        } else if (!lock.try_lock()) {
+            return;
+        }
+
+        for (auto& entry : orphans_) {
+            entries.push_back(std::move(entry));
+        }
+        orphans_.clear();
+        orphan_count_.store(0, std::memory_order_relaxed);
+    }
+
+    /**
+     * @brief Reclaim the unprotected objects of one thread
+     * @param wait_for_orphans See adopt_orphans()
+     *
+     * The entries are taken out of the retired list before any reclaim
+     * function runs, so a reclaim function may call retire(); what it retires
+     * is handled by a later collection.
+     */
+    void collect_local(thread_cache& cache, bool wait_for_orphans) {
+        if (cache.collecting) {
+            return;  // called from a reclaim function
+        }
+        cache.collecting = true;
+        struct reset_flag {
+            bool& flag;
+            ~reset_flag() { flag = false; }
+        } reset{cache.collecting};
+
+        cache.scanning.clear();
+        cache.scanning.swap(cache.retired);
+        adopt_orphans(cache.scanning, wait_for_orphans);
+        if (cache.scanning.empty()) {
+            return;
+        }
+
+        // Gather all currently protected pointers, after the objects above
+        // were retired. Check ALL records whatever their flags say: only the
+        // slot values decide whether an object is protected.
+        cache.hazards.clear();
+        for (auto* p = head_.load(std::memory_order_acquire); p != nullptr;
+             p = p->next.load(std::memory_order_acquire)) {
             for (size_t i = 0; i < safe_hazard_pointer_record::MAX_HAZARD_POINTERS; ++i) {
                 void* hp = p->get(i);
                 if (hp != nullptr) {
-                    hazards.insert(hp);
+                    cache.hazards.push_back(hp);
                 }
             }
-            p = p->next.load(std::memory_order_acquire);
         }
+        std::sort(cache.hazards.begin(), cache.hazards.end());
 
-        // Delete objects not in hazard set
         size_t reclaimed = 0;
-        auto it = retired_list_.begin();
-        while (it != retired_list_.end()) {
-            if (hazards.find(it->first) == hazards.end()) {
-                // Safe to delete
-                if (it->second && it->first) {
-                    it->second(it->first);
-                }
-                it = retired_list_.erase(it);
-                ++reclaimed;
+        for (auto& entry : cache.scanning) {
+            if (std::binary_search(cache.hazards.begin(), cache.hazards.end(), entry.object)) {
+                cache.retired.push_back(std::move(entry));  // still protected
             } else {
-                ++it;
+                entry.reclaim(entry.object, entry.context.get());
+                ++reclaimed;
             }
         }
+        cache.scanning.clear();
 
         retired_count_.fetch_sub(reclaimed, std::memory_order_relaxed);
     }
 
     /**
-     * @brief Get adaptive threshold based on active thread count
+     * @brief Number of retired objects at which a thread collects
+     *
+     * At least twice the number of hazard pointers that can exist, so that
+     * every collection reclaims at least half of the thread's list.
      */
-    [[nodiscard]] size_t get_adaptive_threshold() const noexcept {
+    [[nodiscard]] size_t collect_threshold() const noexcept {
         static constexpr size_t BASE_THRESHOLD = 64;
-        static constexpr size_t PER_THREAD_THRESHOLD = 16;
-        static constexpr size_t MAX_THRESHOLD = 512;
 
-        size_t active = active_count_.load(std::memory_order_relaxed);
-        return std::min(MAX_THRESHOLD, BASE_THRESHOLD + active * PER_THREAD_THRESHOLD);
+        size_t hazard_pointers = record_count_.load(std::memory_order_relaxed) *
+                                 safe_hazard_pointer_record::MAX_HAZARD_POINTERS;
+        return std::max(BASE_THRESHOLD, 2 * hazard_pointers);
     }
 
     std::atomic<safe_hazard_pointer_record*> head_{nullptr};
-    std::atomic<size_t> active_count_{0};
+    std::atomic<size_t> record_count_{0};
     std::atomic<size_t> retired_count_{0};
-    std::mutex retire_mutex_;
-    std::vector<std::pair<void*, retire_callback>> retired_list_;
+
+    // Retired objects of threads that have exited
+    std::mutex orphan_mutex_;
+    std::vector<retired_entry> orphans_;
+    std::atomic<size_t> orphan_count_{0};
 };
 
 /**
@@ -491,7 +780,7 @@ void safe_retire_hazard(T* p) {
     }
     safe_hazard_pointer_domain::instance().retire(
         p,
-        [](void* ptr) { delete static_cast<T*>(ptr); }
+        [](void* ptr, void* /*context*/) { delete static_cast<T*>(ptr); }
     );
 }
 
