@@ -18,10 +18,24 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Fixed
 
 - `thread_worker` no longer leaves `current_job_` pointing at a destroyed job when the job throws, which `stop()` and `set_job_queue()` then read; a throwing job is now counted as a failed job instead of a worker failure, and an exception that does not derive from `std::exception` no longer terminates the process ([#771](https://github.com/kcenon/thread_system/issues/771))
+- `safe_hazard_pointer_record::protect()`, hazard-slot scans, and `lockfree_job_queue` validation reloads now use `std::memory_order_seq_cst` so store-buffering reordering cannot miss a live hazard pointer during reclamation ([#772](https://github.com/kcenon/thread_system/issues/772))
+- `lockfree_job_queue::node_pool::acquire()` now protects the freelist pop against ABA with a tagged pointer / version counter ([#773](https://github.com/kcenon/thread_system/issues/773))
+- `detail::lockfree_job_queue::enqueue()` now leaves the job with the caller on `queue_busy` instead of destroying it, `adaptive_job_queue::migrate_to_mode()` handles failed migrations without dropping jobs, and the unused `shutdown_` member is removed ([#774](https://github.com/kcenon/thread_system/issues/774))
+- `adaptive_job_queue::migrate_to_mode()` now tracks in-flight enqueues and drains the source queue completely so `size()` remains exact in mutex mode across mode switches ([#775](https://github.com/kcenon/thread_system/issues/775))
+
+### Performance
+
+- Remove the process-wide `retire_mutex_` and linear/quadratic scans from `detail::lockfree_job_queue::dequeue()` using per-thread retired lists, per-thread reserved hazard records, linear-time collection, a non-allocating `retire()` overload, and atomic `adaptive_job_queue` counters; add `queue_contention_benchmark` ([#776](https://github.com/kcenon/thread_system/issues/776))
+
+### Documentation
+
+- Document `thread_pool`'s default mutex-based `job_queue`, actual CMake target and aliases, and `lockfree_job_queue` bounded-retry/destructor contracts ([#777](https://github.com/kcenon/thread_system/issues/777))
+- Align README and documentation lock-free queue performance claims with `queue_contention_benchmark` measurements ([#776](https://github.com/kcenon/thread_system/issues/776))
 
 ### Removed
 
 - Stray root files `ANALYSIS_README.md` and `README_KO_UPDATE_NOTES.md` ([#698](https://github.com/kcenon/thread_system/issues/698))
+- No-op `THREAD_ENABLE_LOCKFREE_QUEUE` CMake option from `CMakeLists.txt` and the vcpkg port ([#777](https://github.com/kcenon/thread_system/issues/777))
 
 ## [1.0.0] - 2026-04-15
 
