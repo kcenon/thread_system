@@ -31,11 +31,12 @@ namespace detail {
  * @brief Lock-free Multi-Producer Multi-Consumer (MPMC) job queue (Internal implementation)
  *
  * This class implements a lock-free MPMC queue using the Michael-Scott algorithm
- * with Safe Hazard Pointers for memory reclamation. It uses explicit memory
- * ordering to ensure correctness on weak memory model architectures (ARM, etc.)
+ * with Safe Hazard Pointers for memory reclamation. Every load and
+ * compare-exchange of head_ and tail_ is memory_order_seq_cst, as the hazard
+ * pointer ordering contract in safe_hazard_pointer.h requires.
  *
  * Algorithm: Michael-Scott Queue (1996)
- * Memory Reclamation: Safe Hazard Pointers with explicit memory ordering
+ * Memory Reclamation: Safe Hazard Pointers (seq_cst protect / validate / scan)
  *
  * Key Features:
  * - True lock-free operation (no mutexes, no locks)
@@ -53,7 +54,7 @@ namespace detail {
  * Thread Safety:
  * - All methods are thread-safe
  * - Can be called concurrently from any number of threads
- * - Uses atomic operations with acquire/release semantics
+ * - head_ and tail_ use seq_cst; node links use acquire/release
  *
  * @note This implementation is production-safe and resolves TICKET-001 (TLS bug)
  *       and TICKET-002 (weak memory model safety).
@@ -96,7 +97,7 @@ public:
      * @note Never blocks, always makes progress
      *
      * Time Complexity: O(1) amortized
-     * Memory Ordering: release semantics for visibility
+     * Memory Ordering: seq_cst on tail_, release when linking the node
      */
     [[nodiscard]] auto enqueue(std::unique_ptr<job>&& job) -> common::VoidResult;
 
@@ -111,7 +112,7 @@ public:
      * @note Retired nodes are eventually reclaimed by the HP domain
      *
      * Time Complexity: O(1) amortized
-     * Memory Ordering: acquire/release semantics
+     * Memory Ordering: seq_cst on head_ and tail_
      */
     [[nodiscard]] auto dequeue() -> common::Result<std::unique_ptr<job>>;
 
@@ -308,7 +309,7 @@ private:
     std::shared_ptr<node_pool> pool_;
 
     // Hazard pointer domain for safe memory reclamation
-    // Uses safe_hazard_pointer with explicit memory ordering (safe on ARM/weak memory models)
+    // Requires seq_cst on head_/tail_; see the ordering contract in safe_hazard_pointer.h
     using node_hp_domain = typed_safe_hazard_domain<node>;
 
     // Statistics (for monitoring, relaxed memory order)

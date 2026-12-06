@@ -28,8 +28,21 @@ namespace kcenon::thread {
  * @brief Thread-local hazard pointer record with explicit memory ordering
  *
  * Each thread maintains a small array of hazard pointers.
- * All atomic operations use explicit memory_order for correctness
- * on weak memory model architectures (ARM, etc.)
+ *
+ * Ordering contract. A hazard pointer only protects an object if the scan in
+ * safe_hazard_pointer_domain cannot miss it. That needs a store-load ordering
+ * on both sides, which release/acquire does not give (it allows the
+ * store-buffering outcome where each side reads the other's old value):
+ *
+ * - protector:  store the slot (protect), then re-read the shared pointer
+ * - reclaimer:  unlink the object from the shared pointer, then read the slots
+ *
+ * All four operations must be memory_order_seq_cst. protect(), get() and
+ * contains() are seq_cst here; the caller must use seq_cst for the re-read
+ * that validates the protection and for the store or compare-exchange that
+ * unlinks the object. With that, a validation that still saw the object
+ * precedes the unlink in the single total order, so the slot store precedes
+ * the scan and the scan sees it.
  */
 class safe_hazard_pointer_record {
 public:
@@ -48,12 +61,14 @@ public:
      * @param p Pointer to protect
      * @param slot Slot index (0 or 1)
      *
-     * Uses memory_order_release to ensure visibility to other threads
-     * scanning hazard pointers.
+     * Uses memory_order_seq_cst so that the store is ordered before the
+     * caller's seq_cst re-read of the shared pointer (see the ordering
+     * contract on this class). The object is protected only after that
+     * re-read still returns @p p.
      */
     void protect(void* p, size_t slot = 0) noexcept {
         assert(slot < MAX_HAZARD_POINTERS);
-        hazard_pointers_[slot].store(p, std::memory_order_release);
+        hazard_pointers_[slot].store(p, std::memory_order_seq_cst);
     }
 
     /**
@@ -73,11 +88,12 @@ public:
      * @param p Pointer to check
      * @return true if protected
      *
-     * Uses memory_order_acquire to synchronize with protect() calls.
+     * Uses memory_order_seq_cst, like get(), so that it can be used by a
+     * reclaimer after it has unlinked the object.
      */
     [[nodiscard]] bool contains(void* p) const noexcept {
         for (const auto& hp : hazard_pointers_) {
-            if (hp.load(std::memory_order_acquire) == p) {
+            if (hp.load(std::memory_order_seq_cst) == p) {
                 return true;
             }
         }
@@ -88,10 +104,13 @@ public:
      * @brief Get protected pointer at slot
      * @param slot Slot index
      * @return Protected pointer or nullptr
+     *
+     * Uses memory_order_seq_cst: the reclamation scan reads the slots through
+     * this function and must be ordered after the unlink of the object.
      */
     [[nodiscard]] void* get(size_t slot = 0) const noexcept {
         assert(slot < MAX_HAZARD_POINTERS);
-        return hazard_pointers_[slot].load(std::memory_order_acquire);
+        return hazard_pointers_[slot].load(std::memory_order_seq_cst);
     }
 
     // Linked list for global registry
@@ -106,8 +125,8 @@ private:
  * @brief Global Hazard Pointer Domain Manager
  *
  * Manages all thread-local hazard pointer records centrally.
- * Provides safe memory reclamation with explicit memory ordering
- * guarantees.
+ * Reclamation is safe when callers follow the ordering contract documented
+ * on safe_hazard_pointer_record.
  *
  * Thread-safe and lock-free for acquire/release operations.
  */
@@ -348,13 +367,19 @@ private:
  * Automatically acquires and releases hazard pointer record.
  * Use this for exception-safe hazard pointer management.
  *
+ * Publishing a pointer does not protect it by itself: the caller must
+ * re-read the shared pointer with memory_order_seq_cst and retry if it
+ * changed (see the ordering contract on safe_hazard_pointer_record).
+ *
  * @example
  * ```cpp
- * // Protect a pointer during access
- * safe_hazard_guard guard(ptr);
- * // ptr is safe to use in this scope
- * auto value = ptr->data;
- * // guard destructor releases protection
+ * safe_hazard_guard guard;
+ * Node* node;
+ * do {
+ *     node = head.load(std::memory_order_seq_cst);
+ *     guard.protect(node);
+ * } while (node != head.load(std::memory_order_seq_cst));
+ * // node is safe to use until the guard is cleared or destroyed
  * ```
  */
 class safe_hazard_guard {
@@ -449,6 +474,9 @@ private:
  * @param p Pointer to retire
  *
  * The object will be deleted when no hazard pointers protect it.
+ *
+ * The store or compare-exchange that unlinks the object must be
+ * memory_order_seq_cst (the default for exchange()).
  *
  * @example
  * ```cpp
