@@ -352,14 +352,27 @@ void adaptive_job_queue::migrate_to_mode(mode target) {
             if (result.is_err()) {
                 break;
             }
-            (void)mutex_queue_->enqueue(std::move(result.value()));
+            auto moved_job = std::move(result.value());
+            if (mutex_queue_->enqueue(std::move(moved_job)).is_err()) {
+                // The mutex queue rejects a job only after stop(). A failed
+                // enqueue leaves the job with us, so put it back where it
+                // came from instead of destroying it, and stop draining:
+                // every further job would be rejected the same way.
+                (void)lockfree_queue_->enqueue(std::move(moved_job));
+                break;
+            }
         }
     } else {
         // Migrate from mutex to lock-free
         // Drain mutex queue and move jobs to lockfree queue
         auto jobs = mutex_queue_->dequeue_batch();
         for (auto& job : jobs) {
-            (void)lockfree_queue_->enqueue(std::move(job));
+            if (lockfree_queue_->enqueue(std::move(job)).is_err()) {
+                // The lock-free queue gave up under contention and left the
+                // job with us. Keep it in the mutex queue: dequeue() falls
+                // back to that queue when the lock-free queue is empty.
+                (void)mutex_queue_->enqueue(std::move(job));
+            }
         }
     }
 
