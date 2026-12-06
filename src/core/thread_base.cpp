@@ -139,6 +139,37 @@ namespace kcenon::thread
 								  << std::endl;
 					}
 
+					// Shared handling for any exception that escapes do_work().
+					// Returns false when the thread must leave the main loop.
+					auto handle_work_exception = [this](const std::string& what) -> bool
+					{
+						// Track consecutive failures to prevent infinite error loops
+						int failures = consecutive_failures_.fetch_add(1, std::memory_order_relaxed) + 1;
+
+						kcenon::thread::thread_logger::instance().log(
+							kcenon::thread::log_level::error,
+							thread_title_,
+							"Unhandled exception in worker thread (failure " + std::to_string(failures) + ")",
+							what);
+
+						// Stop thread if too many consecutive failures occur
+						if (failures >= max_consecutive_failures)
+						{
+							kcenon::thread::thread_logger::instance().log(
+								kcenon::thread::log_level::critical,
+								thread_title_,
+								"Too many consecutive failures, stopping thread",
+								"");
+							return false;
+						}
+
+						// Exponential backoff: 100ms, 200ms, 400ms, ..., max 10 seconds
+						// This prevents CPU spinning and log flooding while giving time for transient issues to resolve
+						auto backoff_ms = std::min(100 * (1 << std::min(failures - 1, 10)), 10000);
+						std::this_thread::sleep_for(std::chrono::milliseconds(backoff_ms));
+						return true;
+					};
+
 					// Phase 2: Main work loop - continues until stop requested and no more work
 					while (!lifecycle_.is_stop_requested() || should_continue_work())
 					{
@@ -200,30 +231,19 @@ namespace kcenon::thread
 						}
 						catch (const std::exception& e)
 						{
-							// Track consecutive failures to prevent infinite error loops
-							int failures = consecutive_failures_.fetch_add(1, std::memory_order_relaxed) + 1;
-
-							kcenon::thread::thread_logger::instance().log(
-								kcenon::thread::log_level::error,
-								thread_title_,
-								"Unhandled exception in worker thread (failure " + std::to_string(failures) + ")",
-								e.what());
-
-							// Stop thread if too many consecutive failures occur
-							if (failures >= max_consecutive_failures)
+							if (!handle_work_exception(e.what()))
 							{
-								kcenon::thread::thread_logger::instance().log(
-									kcenon::thread::log_level::critical,
-									thread_title_,
-									"Too many consecutive failures, stopping thread",
-									"");
 								break;  // Exit the main loop
 							}
-
-							// Exponential backoff: 100ms, 200ms, 400ms, ..., max 10 seconds
-							// This prevents CPU spinning and log flooding while giving time for transient issues to resolve
-							auto backoff_ms = std::min(100 * (1 << std::min(failures - 1, 10)), 10000);
-							std::this_thread::sleep_for(std::chrono::milliseconds(backoff_ms));
+						}
+						catch (...)
+						{
+							// A type that does not derive from std::exception must not
+							// leave the thread function: that calls std::terminate.
+							if (!handle_work_exception("exception of unknown type"))
+							{
+								break;  // Exit the main loop
+							}
 						}
 					}
 

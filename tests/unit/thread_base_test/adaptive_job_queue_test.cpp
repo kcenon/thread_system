@@ -529,3 +529,150 @@ TEST_F(AdaptiveJobQueueTest, ConcurrentAccuracyGuards) {
 
     EXPECT_EQ(guard_created.load(), num_threads * ops_per_thread);
 }
+
+// Issue #774: migration must not destroy a job that the target queue rejects.
+// After stop() the mutex queue rejects every job, so a job migrated from the
+// lock-free queue has to stay in that queue, as it would without migration.
+TEST_F(AdaptiveJobQueueTest, MigrationAfterStopKeepsRejectedJob) {
+    adaptive_job_queue queue(adaptive_job_queue::policy::manual);
+    ASSERT_FALSE(queue.switch_mode(adaptive_job_queue::mode::lock_free).is_err());
+
+    auto alive = std::make_shared<int>(0);  // referenced by the job's callback
+    ASSERT_FALSE(queue.enqueue(std::make_unique<callback_job>(
+        [alive]() -> kcenon::common::VoidResult { return kcenon::common::ok(); })).is_err());
+    ASSERT_EQ(alive.use_count(), 2);
+
+    queue.stop();
+    ASSERT_FALSE(queue.switch_mode(adaptive_job_queue::mode::mutex).is_err());
+
+    EXPECT_EQ(alive.use_count(), 2) << "the job was destroyed during migration";
+    EXPECT_FALSE(queue.empty());
+    // size() counts both wrapped queues, so it agrees with empty() for a job
+    // that had to stay in the lock-free queue (Issue #775).
+    EXPECT_EQ(queue.size(), 1u);
+}
+
+// Issue #775: in mutex mode size() must count every job, including jobs from
+// producers that were in the middle of enqueue() when the mode was switched.
+// Such a producer has read the old mode; without the hand-off in enqueue()
+// its job lands in the lock-free queue after the migration has drained it,
+// and size() under-counts.
+//
+// Each round lets the producers run in lock-free mode, switches to mutex mode
+// while they are still enqueuing, parks them, and then checks two things:
+//   - size() equals the number of jobs the producers enqueued;
+//   - a marker job enqueued after the switch is dequeued last. A job left in
+//     the lock-free queue would come out after it, because dequeue() takes
+//     the mutex queue first. size() alone cannot show this once it counts
+//     both queues.
+// The race needs a producer to be preempted between reading the mode and
+// linking its job, so there are more producers than a CI runner has cores.
+// Measured on the code before the fix (macOS arm64, ASan): with 4 producers
+// the race almost never showed, with 16 it showed in about half the rounds.
+TEST_F(AdaptiveJobQueueTest, SizeIsExactInMutexModeAcrossConcurrentSwitch) {
+    using mode = adaptive_job_queue::mode;
+
+    adaptive_job_queue queue(adaptive_job_queue::policy::manual);
+
+    constexpr int NUM_PRODUCERS = 16;
+#ifdef ENABLE_COVERAGE
+    constexpr int ROUNDS = 20;
+#else
+    constexpr int ROUNDS = 40;
+#endif
+    constexpr std::size_t JOBS_BEFORE_SWITCH = 32;
+    // Bounds the work of one round if the main thread is starved.
+    constexpr std::size_t MAX_JOBS_PER_ROUND = 10000;
+
+    std::atomic<bool> producing{false};
+    std::atomic<bool> finished{false};
+    std::atomic<int> active{0};
+    std::atomic<std::size_t> enqueued{0};
+
+    std::vector<std::thread> producers;
+    for (int p = 0; p < NUM_PRODUCERS; ++p) {
+        producers.emplace_back([&]() {
+            while (!finished.load(std::memory_order_acquire)) {
+                if (!producing.load(std::memory_order_acquire)) {
+                    std::this_thread::yield();
+                    continue;
+                }
+                // active is raised before the flag is checked again, so the
+                // main thread never sees active == 0 while an enqueue runs.
+                active.fetch_add(1, std::memory_order_seq_cst);
+                while (producing.load(std::memory_order_seq_cst)) {
+                    if (enqueued.load(std::memory_order_relaxed) >= MAX_JOBS_PER_ROUND) {
+                        std::this_thread::yield();
+                        continue;
+                    }
+                    auto result = queue.enqueue(std::make_unique<callback_job>(
+                        []() -> kcenon::common::VoidResult { return kcenon::common::ok(); }));
+                    if (result.is_ok()) {
+                        enqueued.fetch_add(1, std::memory_order_relaxed);
+                    }
+                }
+                active.fetch_sub(1, std::memory_order_seq_cst);
+            }
+        });
+    }
+
+    int mismatches = 0;
+    int stranded = 0;
+    for (int round = 0; round < ROUNDS; ++round) {
+        ASSERT_FALSE(queue.switch_mode(mode::lock_free).is_err());
+        enqueued.store(0, std::memory_order_relaxed);
+
+        producing.store(true, std::memory_order_seq_cst);
+        while (enqueued.load(std::memory_order_relaxed) < JOBS_BEFORE_SWITCH) {
+            std::this_thread::yield();
+        }
+
+        // Switch while the producers are still enqueuing.
+        ASSERT_FALSE(queue.switch_mode(mode::mutex).is_err());
+
+        producing.store(false, std::memory_order_seq_cst);
+        while (active.load(std::memory_order_seq_cst) != 0) {
+            std::this_thread::yield();
+        }
+
+        // No producer is inside enqueue() now and nothing has been dequeued.
+        const std::size_t expected = enqueued.load(std::memory_order_relaxed);
+        ASSERT_EQ(queue.current_mode(), mode::mutex);
+        if (queue.size() != expected) {
+            ++mismatches;
+        }
+
+        // Every producer job was enqueued before the marker.
+        std::unique_ptr<job> marker = std::make_unique<callback_job>(
+            []() -> kcenon::common::VoidResult { return kcenon::common::ok(); });
+        const job* const marker_ptr = marker.get();
+        ASSERT_FALSE(queue.enqueue(std::move(marker)).is_err());
+
+        // Empty the queue for the next round; no job may be lost either.
+        std::size_t drained = 0;
+        const job* last = nullptr;
+        while (true) {
+            auto result = queue.dequeue();
+            if (result.is_err()) {
+                break;
+            }
+            last = result.value().get();
+            ++drained;
+        }
+        ASSERT_EQ(drained, expected + 1) << "round " << round;
+        ASSERT_TRUE(queue.empty());
+        if (last != marker_ptr) {
+            ++stranded;
+        }
+    }
+
+    finished.store(true, std::memory_order_release);
+    for (auto& t : producers) {
+        t.join();
+    }
+
+    EXPECT_EQ(mismatches, 0) << "rounds in which size() disagreed with the enqueued jobs, of "
+                             << ROUNDS;
+    EXPECT_EQ(stranded, 0) << "rounds in which a job enqueued before the switch came out after "
+                              "the marker, of " << ROUNDS;
+}
