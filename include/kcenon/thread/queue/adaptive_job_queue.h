@@ -126,6 +126,10 @@ public:
      * @brief Enqueues a job into the current active queue
      * @param j Unique pointer to the job being added
      * @return common::VoidResult indicating success or error
+     *
+     * Ownership: on success the queue owns the job and @p j is null. On any
+     * error (stopped queue, null job, or error_code::queue_busy from the
+     * lock-free queue) the job is not consumed and @p j still owns it.
      */
     [[nodiscard]] auto enqueue(std::unique_ptr<job>&& j) -> common::VoidResult;
 

@@ -51,9 +51,6 @@ lockfree_job_queue::lockfree_job_queue()
 
 // Destructor: Drain queue and delete all nodes safely
 lockfree_job_queue::~lockfree_job_queue() {
-    // Signal shutdown to prevent new operations
-    shutdown_.store(true, std::memory_order_release);
-
     // Drain remaining jobs (release ownership)
     while (true) {
         auto result = dequeue();
@@ -81,7 +78,7 @@ lockfree_job_queue::~lockfree_job_queue() {
 // against head_ (for head and its successor) or tail_ (for tail) is enough.
 
 // Enqueue operation (Michael-Scott algorithm)
-auto lockfree_job_queue::enqueue(std::unique_ptr<job>&& job_ptr) -> common::VoidResult {
+auto lockfree_job_queue::enqueue(std::unique_ptr<job>&& job_ptr, int max_retries) -> common::VoidResult {
     if (!job_ptr) {
         return common::error_info{static_cast<int>(error_code::invalid_argument), "Cannot enqueue null job", "thread_system"};
     }
@@ -94,9 +91,7 @@ auto lockfree_job_queue::enqueue(std::unique_ptr<job>&& job_ptr) -> common::Void
     node* new_node = pool_->acquire(std::move(job_ptr), hp_tail);
 
     // Limit retries to prevent infinite loop during concurrent mode switching
-    constexpr int MAX_RETRIES = 1000;
-
-    for (int retry = 0; retry < MAX_RETRIES; ++retry) {
+    for (int retry = 0; retry < max_retries; ++retry) {
         // Read current tail
         node* tail = tail_.load(std::memory_order_seq_cst);
 
@@ -144,10 +139,14 @@ auto lockfree_job_queue::enqueue(std::unique_ptr<job>&& job_ptr) -> common::Void
         }
     }
 
-    // If we exhausted retries, give the node back and report error.
-    // It goes through hazard pointer reclamation, not straight to the pool:
-    // a thread inside node_pool::acquire() may still protect it as the list
-    // head, and pushing it back now would reintroduce the ABA.
+    // If we exhausted retries, hand the job back to the caller, give the node
+    // back and report error. The node was never linked, so no other thread
+    // reads its data and moving the job out is safe.
+    job_ptr = std::move(new_node->data);
+
+    // The node goes through hazard pointer reclamation, not straight to the
+    // pool: a thread inside node_pool::acquire() may still protect it as the
+    // list head, and pushing it back now would reintroduce the ABA.
     retire_node(new_node);
     return common::error_info{static_cast<int>(error_code::queue_busy), "Queue is busy, retry later", "thread_system"};
 }
