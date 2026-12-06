@@ -46,7 +46,7 @@ namespace detail {
  * - ABA problem prevention through HP-based protection
  *
  * Performance Characteristics:
- * - Enqueue: O(1) amortized, wait-free
+ * - Enqueue: O(1) amortized, lock-free with a bounded retry
  * - Dequeue: O(1) amortized, lock-free
  * - Memory overhead: ~256 bytes per thread (hazard pointers)
  *
@@ -189,7 +189,7 @@ public:
      * - exact_size: false (approximate only due to concurrent modifications)
      * - atomic_empty_check: false (snapshot view, may change immediately)
      * - lock_free: true (uses lock-free Michael-Scott algorithm)
-     * - wait_free: false (enqueue is wait-free, dequeue is lock-free)
+     * - wait_free: false (enqueue and dequeue are lock-free and give up after a retry limit)
      * - supports_batch: false (no batch operations available)
      * - supports_blocking_wait: false (spin-wait only via try_dequeue)
      * - supports_stop: false (no stop() method available)

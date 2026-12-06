@@ -264,7 +264,7 @@ The thread_system provides two thread pool implementations optimized for differe
 
 ### Standard Thread Pool
 
-Multi-worker thread pool with adaptive queue support.
+Multi-worker thread pool on a mutex-based `job_queue`.
 
 ```cpp
 class thread_pool {
@@ -301,9 +301,9 @@ public:
    - Automatic worker lifecycle management
    - Worker statistics tracking
 
-2. **Adaptive Queue Architecture**
-   - Automatic optimization based on load
-   - Dual-mode support (mutex/lock-free)
+2. **Mutex-based Job Queue**
+   - FIFO `job_queue` with blocking wait and an optional size limit
+   - `adaptive_job_queue` is a standalone queue; the pool does not use it
    - Batch processing capabilities
 
 3. **Dual API Design**
@@ -1381,7 +1381,7 @@ The thread_system provides a comprehensive threading framework with:
 - **Optional integrations** for logging and monitoring
 
 Choose the right features for your use case:
-- **Simple tasks**: Standard thread pool with adaptive queue
+- **Simple tasks**: Standard thread pool
 - **Priority workloads**: Typed thread pool
 - **Bounded resources**: Bounded job queue
 - **Maximum performance**: Lock-free queue or adaptive mode

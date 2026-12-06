@@ -46,18 +46,11 @@ option(ENABLE_COVERAGE "Enable code coverage" OFF)
 # excluded from the default build and the regular CI matrix). See fuzz/.
 option(BUILD_FUZZERS "Build libFuzzer targets (requires Clang)" OFF)
 
-# Lock-free queue option (TICKET-001 RESOLVED - Now safe with Hazard Pointers)
-option(THREAD_ENABLE_LOCKFREE_QUEUE "Enable lock-free queue (safe with Hazard Pointers)" ON)
-
 # Work-stealing option for improved load balancing
 option(THREAD_ENABLE_WORK_STEALING "Enable work-stealing scheduler for load balancing" OFF)
 
 if(NOT BUILD_WITH_COMMON_SYSTEM)
     message(FATAL_ERROR "thread_system now requires common_system. Set BUILD_WITH_COMMON_SYSTEM=ON.")
-endif()
-
-if(THREAD_ENABLE_LOCKFREE_QUEUE)
-    message(STATUS "Lock-free queue is ENABLED (TICKET-001 resolved with Hazard Pointers)")
 endif()
 
 if(THREAD_ENABLE_WORK_STEALING)
@@ -292,10 +285,6 @@ message(STATUS "  common_system: ${BUILD_WITH_COMMON_SYSTEM}")
 message(STATUS "  std::format: ${USE_STD_FORMAT}")
 message(STATUS "  Coverage: ${ENABLE_COVERAGE}")
 message(STATUS "  Fuzzers: ${BUILD_FUZZERS}")
-message(STATUS "  Lock-free queue: ${THREAD_ENABLE_LOCKFREE_QUEUE}")
-if(THREAD_ENABLE_LOCKFREE_QUEUE)
-    message(STATUS "    TICKET-001 resolved: Safe with Hazard Pointers")
-endif()
 message(STATUS "  Work-stealing: ${THREAD_ENABLE_WORK_STEALING}")
 message(STATUS "  C++20 Modules: ${THREAD_BUILD_MODULES}")
 message(STATUS "========================================")

@@ -27,7 +27,7 @@ auto pool = std::make_shared<thread_pool>("my_pool");
 // With custom queue
 auto pool = std::make_shared<thread_pool>("my_pool", custom_queue);
 
-// With policy-based queue
+// With policy-based queue (cannot take workers yet, see Policy Queue Adapters)
 auto pool = std::make_shared<thread_pool>("my_pool",
     make_lockfree_queue_adapter());
 ```
@@ -285,6 +285,8 @@ auto pool = std::make_shared<thread_pool>("pool",
 auto pool = std::make_shared<thread_pool>("pool",
     make_lockfree_queue_adapter());      // lock-free
 ```
+
+> A pool built with a policy queue adapter does not accept workers yet: `enqueue(std::unique_ptr<thread_worker>&&)` returns an error, so the pool runs no jobs. Pool workers need a `job_queue`.
 
 ---
 

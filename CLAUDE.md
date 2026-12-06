@@ -26,9 +26,9 @@ include/kcenon/thread/
 ```
 
 Key abstractions:
-- `thread_pool` — Multi-worker pool with adaptive queue and future-based `submit()` API
+- `thread_pool` — Multi-worker pool on a mutex-based `job_queue` with a future-based `submit()` API
 - `typed_thread_pool` — Priority-based scheduling with job type routing and aging
-- `adaptive_job_queue` — Auto-switches between mutex and lock-free modes (recommended)
+- `adaptive_job_queue` — Standalone queue that switches between mutex and lock-free modes; not used by `thread_pool`
 - `job_queue` — Mutex-based FIFO with optional bounded size
 - `hazard_pointer` / `safe_hazard_pointer` — Lock-free memory reclamation
 - `cancellation_token` — Cooperative cancellation with hierarchy support
@@ -56,7 +56,7 @@ Key CMake options:
 
 Presets: `default`, `debug`, `release`, `core-debug`, `core-release`, `asan`, `tsan`, `ubsan`, `ci`, `vcpkg`
 
-Modular build: `thread_core` (always), `thread_stealing`, `thread_resilience`, `thread_scaling` (optional modules).
+Targets: one static library, `thread_system`. `thread_base`, `thread_pool`, `typed_thread_pool`, `utilities` and `interfaces` are aliases of it.
 
 CI: Multi-platform (Ubuntu GCC/Clang, macOS, Windows MSVC), coverage, static analysis,
 sanitizers, stress tests, benchmarks, Valgrind (Linux), CVE scan.
@@ -95,3 +95,4 @@ sanitizers, stress tests, benchmarks, Valgrind (Linux), CVE scan.
 - ARMv7 and RISC-V untested; UWP/Xbox unsupported
 - Legacy `thread::result<T>` / `thread::result_void` / `thread::error` were removed; use `common::Result<T>` / `common::VoidResult` / `common::error_info`
 - Work-stealing scheduler OFF by default (experimental)
+- `thread_pool` workers run on `job_queue` only: a pool built with a `policy_queue` adapter (`make_standard_queue_adapter()`, `make_lockfree_queue_adapter()`) rejects workers, so pool workers cannot run on a lock-free queue yet

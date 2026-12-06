@@ -195,7 +195,7 @@ int main() {
 ## Core Features
 
 ### Thread Pool System
-- **표준 스레드 풀(Standard Thread Pool)**: 적응형 큐를 지원하는 다중 워커 풀
+- **표준 스레드 풀(Standard Thread Pool)**: mutex 기반 `job_queue` 위에서 동작하는 다중 워커 풀
 - **타입드 스레드 풀(Typed Thread Pool)**: 타입 인식 라우팅을 갖춘 우선순위 기반 스케줄링
 - **동적 워커 관리(Dynamic Worker Management)**: 런타임에 워커 추가/제거
 - **이중 API(Dual API)**: Result 기반(상세 오류)과 편의 API(간단)
@@ -209,6 +209,12 @@ Kent Beck의 Simple Design 원칙에 따라 이제 2개의 공개 큐 타입만 
 
 > **참고**: `bounded_job_queue`는 이제 선택적 `max_size` 파라미터를 갖춘 `job_queue`로 통합되었습니다.
 > 내부 구현(`lockfree_job_queue`, `concurrent_queue`)은 `detail::` 네임스페이스에 있습니다.
+
+> **`thread_pool`이 사용하는 큐**: `thread_pool`은 워커를 mutex 기반 `job_queue`(기본 큐 또는 생성자에 전달한 큐)
+> 위에서 실행합니다. `adaptive_job_queue`는 독립적으로 쓰는 큐이며 `thread_pool`은 이를 사용하지 않습니다.
+> `policy_queue` 어댑터(`make_standard_queue_adapter()`, `make_lockfree_queue_adapter()`)로 만든 풀은 아직
+> 워커를 받지 못하므로, 풀 워커를 lock-free 큐 위에서 실행할 수는 없습니다. lock-free 큐를 직접 쓰려면
+> `policy::performance_first`로 `adaptive_job_queue`를 생성하십시오.
 
 ### Advanced Features
 - **Hazard Pointers**: Lock-free 구조를 위한 안전한 메모리 회수
@@ -300,7 +306,7 @@ Optional Integration Projects (Separate Repos):
 ### Key Components
 
 - **thread_base**: 라이프사이클 관리를 갖춘 추상 스레드 클래스
-- **thread_pool**: 적응형 큐를 갖춘 다중 워커 풀
+- **thread_pool**: mutex 기반 `job_queue` 위에서 동작하는 다중 워커 풀
 - **typed_thread_pool**: 타입 인식 라우팅을 갖춘 우선순위 스케줄링
 - **adaptive_job_queue**: 자동 최적화 큐 (권장 기본값)
 - **job_queue**: 블로킹 대기 지원을 갖춘 Mutex 기반 큐
