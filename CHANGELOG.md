@@ -15,6 +15,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 - Expand `README.kr.md` to mirror the full English `README.md` heading structure ([#698](https://github.com/kcenon/thread_system/issues/698))
 
+### Fixed
+
+- `thread_worker` no longer leaves `current_job_` pointing at a destroyed job when the job throws, which `stop()` and `set_job_queue()` then read; a throwing job is now counted as a failed job instead of a worker failure, and an exception that does not derive from `std::exception` no longer terminates the process ([#771](https://github.com/kcenon/thread_system/issues/771))
+
 ### Removed
 
 - Stray root files `ANALYSIS_README.md` and `README_KO_UPDATE_NOTES.md` ([#698](https://github.com/kcenon/thread_system/issues/698))
