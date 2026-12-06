@@ -221,7 +221,7 @@ thread_system/
 - CAS 연산
 - 노드 풀링
 
-**성능**: 뮤텍스 기반 큐보다 4배 빠름
+**특성**: 스레드별 해저드 회수를 갖춘 비차단 MPMC 진행 보장(`lock_free = true`); `job_queue`와의 처리량 비교는 `queue_contention_benchmark` 참조
 
 ---
 
