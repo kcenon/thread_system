@@ -167,7 +167,8 @@ they run under the Integration gate.
 | `DataIntegrityDuringModeSwitch`, `DataIntegrityWithMultipleProducersConsumers` | Hang under TSan due to extreme instrumentation overhead on concurrent lock-free / mutex mode-switching loops. |
 | `ConcurrentEnableDisable` | Non-atomic write to `policy_.enable_work_stealing` — a known pre-existing issue, not introduced by sanitizer instrumentation. |
 | `LinkedWithTimeoutParentCancel` | TSan false positive. libc++ `weak_ptr::lock()` uses `memory_order_relaxed` on the failure path, breaking TSan's happens-before tracking; actual synchronization is established via `__weak_count_` acquire/release operations. |
-| `ExecutorAdapterTest.SubmitExecutesTask`, `.SubmitMultipleTasks`, `.ExecuteRunsJob`, `.ExecuteFailingJobReportsError`, `.FactoryAdapterExecutesJob` | libc++ TSan false positive around `std::promise` / `std::future` shared-state teardown. The worker thread releases the last `shared_ptr<promise<void>>` after fulfilling the future while the main thread is still inside `future::get()`; libc++ synchronizes this correctly but TSan reports a spurious race on the promise destruction path. |
+
+In addition, `tsan.supp` suppresses the uninstrumented `libc++.so.1` `std::promise` / `__assoc_sub_state` shared-state teardown false positive ([#759](https://github.com/kcenon/thread_system/issues/759)) so that `ExecutorAdapterTest`, `UnifiedSubmitTest`, and `FuturePromiseTest` continue running under TSan instead of being skipped.
 
 Rules for this exclusion list:
 
@@ -180,7 +181,8 @@ Rules for this exclusion list:
 
 ASan and UBSan run every unit-test executable with no exclusions. The sanitizer runtime options
 applied by the job are `ASAN_OPTIONS=detect_leaks=1:alloc_dealloc_mismatch=0`,
-`UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`, and `TSAN_OPTIONS=second_deadlock_stack=1`.
+`UBSAN_OPTIONS=print_stacktrace=1:halt_on_error=1`, and
+`TSAN_OPTIONS=detect_deadlocks=1:second_deadlock_stack=1:halt_on_error=1:suppressions=$GITHUB_WORKSPACE/tsan.supp`.
 
 ## Retry Policy & Failure Triage
 
