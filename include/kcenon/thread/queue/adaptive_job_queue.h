@@ -343,9 +343,13 @@ private:
     // Accuracy guard reference count
     std::atomic<int> accuracy_guard_count_{0};
 
-    // Statistics tracking
+    // Statistics tracking. The operation counters are atomic so that
+    // enqueue and dequeue take no lock for them; stats_mutex_ guards the
+    // mode switch figures in stats_ and mode_start_time_.
+    std::atomic<uint64_t> enqueue_count_{0};
+    std::atomic<uint64_t> dequeue_count_{0};
     mutable std::mutex stats_mutex_;
-    stats stats_;
+    stats stats_;  ///< enqueue_count and dequeue_count are not kept here
     std::chrono::steady_clock::time_point mode_start_time_;
 
     // Private methods
