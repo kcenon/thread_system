@@ -64,13 +64,21 @@ lockfree_job_queue::~lockfree_job_queue() {
     }
 
     // Safe cleanup: acquire semantics ensure we see all writes
-    node* dummy = head_.load(std::memory_order_acquire);
+    node* dummy = head_.load(std::memory_order_seq_cst);
 
     // Retire dummy node through pool-aware reclamation
     // This ensures the node is only deleted when no other thread
     // holds a hazard pointer to it (uses explicit memory ordering)
     retire_node(dummy);
 }
+
+// Memory ordering: every load and compare-exchange of head_ and tail_ below is
+// seq_cst. Hazard pointers need a store-load ordering between "publish the
+// slot, then re-read head_/tail_" here and "advance head_/tail_, then scan the
+// slots" in the reclaimer; release/acquire lets both sides read the old value
+// and reclaim a node that is still in use (Issue #772). A node is retired only
+// after head_ has moved past it, and head_ never passes tail_, so validating
+// against head_ (for head and its successor) or tail_ (for tail) is enough.
 
 // Enqueue operation (Michael-Scott algorithm)
 auto lockfree_job_queue::enqueue(std::unique_ptr<job>&& job_ptr) -> common::VoidResult {
@@ -89,13 +97,13 @@ auto lockfree_job_queue::enqueue(std::unique_ptr<job>&& job_ptr) -> common::Void
 
     for (int retry = 0; retry < MAX_RETRIES; ++retry) {
         // Read current tail
-        node* tail = tail_.load(std::memory_order_acquire);
+        node* tail = tail_.load(std::memory_order_seq_cst);
 
         // Protect tail to ensure it's not reclaimed while we read next
         hp_tail.protect(tail);
 
         // Verify tail hasn't changed (if it changed, our protection might be on the wrong node)
-        if (tail != tail_.load(std::memory_order_acquire)) {
+        if (tail != tail_.load(std::memory_order_seq_cst)) {
             backoff(retry);
             continue;
         }
@@ -103,7 +111,7 @@ auto lockfree_job_queue::enqueue(std::unique_ptr<job>&& job_ptr) -> common::Void
         node* next = tail->next.load(std::memory_order_acquire);
 
         // Check if tail is still consistent
-        if (tail == tail_.load(std::memory_order_acquire)) {
+        if (tail == tail_.load(std::memory_order_seq_cst)) {
             if (next == nullptr) {
                 // Tail is pointing to the last node, try to link new node
                 if (tail->next.compare_exchange_weak(
@@ -114,7 +122,7 @@ auto lockfree_job_queue::enqueue(std::unique_ptr<job>&& job_ptr) -> common::Void
                     // Successfully linked, try to swing tail (best effort)
                     tail_.compare_exchange_weak(
                         tail, new_node,
-                        std::memory_order_release,
+                        std::memory_order_seq_cst,
                         std::memory_order_relaxed);
 
                     // Update size (relaxed - just for monitoring)
@@ -127,7 +135,7 @@ auto lockfree_job_queue::enqueue(std::unique_ptr<job>&& job_ptr) -> common::Void
                 // Tail is behind, try to advance it
                 tail_.compare_exchange_weak(
                     tail, next,
-                    std::memory_order_release,
+                    std::memory_order_seq_cst,
                     std::memory_order_relaxed);
             }
         } else {
@@ -154,16 +162,16 @@ auto lockfree_job_queue::dequeue() -> common::Result<std::unique_ptr<job>> {
 
     for (int outer_retry = 0; outer_retry < MAX_OUTER_RETRIES; ++outer_retry) {
         // Protect head from reclamation
-        node* head = head_.load(std::memory_order_acquire);
+        node* head = head_.load(std::memory_order_seq_cst);
         hp_head.protect(head);
 
         // Verify head hasn't changed (ABA protection)
-        if (head != head_.load(std::memory_order_acquire)) {
+        if (head != head_.load(std::memory_order_seq_cst)) {
             backoff(outer_retry);
             continue;  // Head changed, retry
         }
 
-        node* tail = tail_.load(std::memory_order_acquire);
+        node* tail = tail_.load(std::memory_order_seq_cst);
 
         // Protect next node using loop until stable (with retry limit)
         node* next = nullptr;
@@ -193,7 +201,7 @@ auto lockfree_job_queue::dequeue() -> common::Result<std::unique_ptr<job>> {
         }
 
         // Check if head is still consistent
-        if (head == head_.load(std::memory_order_acquire)) {
+        if (head == head_.load(std::memory_order_seq_cst)) {
             if (head == tail) {
                 if (next == nullptr) {
                     // Queue is empty
@@ -203,7 +211,7 @@ auto lockfree_job_queue::dequeue() -> common::Result<std::unique_ptr<job>> {
                 // Tail is behind, try to advance it
                 tail_.compare_exchange_weak(
                     tail, next,
-                    std::memory_order_release,
+                    std::memory_order_seq_cst,
                     std::memory_order_relaxed);
             } else {
                 if (next == nullptr) {
@@ -215,7 +223,7 @@ auto lockfree_job_queue::dequeue() -> common::Result<std::unique_ptr<job>> {
                 // Try to swing head to next
                 if (head_.compare_exchange_weak(
                         head, next,
-                        std::memory_order_release,
+                        std::memory_order_seq_cst,
                         std::memory_order_relaxed)) {
 
                     // Successfully dequeued - now safe to read data
@@ -254,11 +262,11 @@ auto lockfree_job_queue::empty() const -> bool {
     // If head keeps changing due to concurrent modifications, retry a few times
     constexpr int MAX_RETRIES = 10;
     for (int retry = 0; retry < MAX_RETRIES; ++retry) {
-        node* head = head_.load(std::memory_order_acquire);
+        node* head = head_.load(std::memory_order_seq_cst);
         hp_head.protect(head);
 
         // Verify head hasn't changed after protection
-        if (head != head_.load(std::memory_order_acquire)) {
+        if (head != head_.load(std::memory_order_seq_cst)) {
             continue;  // Head changed, retry
         }
 
@@ -270,7 +278,7 @@ auto lockfree_job_queue::empty() const -> bool {
 
     // If we exhausted retries, do one final check without verification
     // This handles the edge case where head keeps changing but we need a definitive answer
-    node* head = head_.load(std::memory_order_acquire);
+    node* head = head_.load(std::memory_order_seq_cst);
     hp_head.protect(head);
     node* next = head->next.load(std::memory_order_acquire);
     return next == nullptr;
