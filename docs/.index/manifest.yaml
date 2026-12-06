@@ -11,8 +11,8 @@ core:
   - {id: THR-API-001,  file: API_REFERENCE.md,         title: "API Reference",                 keywords: [api, thread-pool, worker, task, queue], lines: 1623}
   - {id: THR-API-KR,   file: API_REFERENCE.kr.md,      title: "API 참조 (한국어)",              keywords: [api, korean], lines: 957, mirrors: THR-API-001}
   - {id: THR-API-QR,   file: API_QUICK_REFERENCE.md,   title: "API Quick Reference",           keywords: [api, cheatsheet], lines: 321}
-  - {id: THR-FEAT-001, file: FEATURES.md,              title: "Features",                      keywords: [features, pool, scheduler, metrics, numa], lines: 1403}
-  - {id: THR-FEAT-KR,  file: FEATURES.kr.md,           title: "기능 (한국어)",                   keywords: [features, korean], lines: 1045, mirrors: THR-FEAT-001}
+  - {id: THR-FEAT-001, file: FEATURES.md,              title: "Features",                      keywords: [features, pool, scheduler, metrics, numa], lines: 1405}
+  - {id: THR-FEAT-KR,  file: FEATURES.kr.md,           title: "기능 (한국어)",                   keywords: [features, korean], lines: 1047, mirrors: THR-FEAT-001}
   - {id: THR-PROJ-001, file: PROJECT_STRUCTURE.md,     title: "Project Structure",             keywords: [structure, directory], lines: 1072}
   - {id: THR-PROJ-KR,  file: PROJECT_STRUCTURE.kr.md,  title: "프로젝트 구조 (한국어)",          keywords: [structure, korean], lines: 663, mirrors: THR-PROJ-001}
   - {id: THR-CHG-001,  file: CHANGELOG.md,             title: "Changelog",                     keywords: [changelog, versions], lines: 1154}

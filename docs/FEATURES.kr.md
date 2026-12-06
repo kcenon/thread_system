@@ -163,20 +163,21 @@ public:
 - 해저드 포인터 기반 메모리 회수
 - CAS (Compare-And-Swap) 작업
 - 효율성을 위한 노드 풀링
-- 뮤텍스 기반 큐보다 **4배 빠름** (71 μs vs 291 μs)
+- 스레드별 해저드 레코드 캐싱 및 회수 리스트 (dequeue 핫 패스에 전역 뮤텍스 없음)
 
 **적합한 사용 사례**:
-- 고경합 시나리오 (8+ 스레드)
-- 최대 처리량 요구사항
-- 저지연 크리티컬 경로
-- 락 오버헤드가 중요한 시스템
+- 비차단 진행 보장(`lock_free = true`)이 필요한 시나리오
+- 스레드 간 뮤텍스 블로킹 및 우선순위 역전 방지
+- `adaptive_job_queue`(`policy::performance_first`)를 통한 직접 MPMC 사용
+- 참고: 일반 워크로드의 순수 처리량에서는 `queue_contention_benchmark` 기준 뮤텍스 기반 `job_queue`가 `detail::lockfree_job_queue`보다 빠릅니다 (Apple Silicon arm64, 1–16 스레드 기준 9.1–41.0M vs 2.4–16.2M pairs/s)
 
-**성능**:
-| 스레드 | 처리량 | 지연시간 |
-|---------|-----------|---------|
-| 1-2     | ~96 ns    | 저경합 |
-| 4       | ~142 ns   | 중간 부하 |
-| 8+      | ~320 ns   | 고경합 (여전히 37% 빠름) |
+**경합 벤치마크 (`queue_contention_benchmark`, Apple Silicon arm64, Release)**:
+| 스레드 | `detail::lockfree_job_queue` | `job_queue` (mutex) |
+|---------|------------------------------|---------------------|
+| 1       | 15.6–16.2M pairs/s           | 40.5–41.0M pairs/s  |
+| 4       | 2.67–4.28M pairs/s           | 12.7–13.7M pairs/s  |
+| 8       | 2.44–2.79M pairs/s           | 9.7–10.3M pairs/s   |
+| 16      | 2.75–3.98M pairs/s           | 9.1–10.2M pairs/s   |
 
 ---
 
