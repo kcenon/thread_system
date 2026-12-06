@@ -70,35 +70,9 @@ TEST_F(FuturePromiseTest, FutureJobReturnsStringResult) {
 TEST_F(FuturePromiseTest, FutureJobHandlesVoidReturn) {
     std::atomic<int> counter{0};
 
-    // The test reads the future only after the worker has destroyed the job.
-    // Reason: when the worker drops the last reference to the promise's shared
-    // state while this thread is still inside future::get(), the
-    // ThreadSanitizer CI job reports a race in the uninstrumented libc++
-    // (std::promise<void>::~promise, #759). future_job destroys its promise
-    // before its callable (member order), so once the marker captured by the
-    // callable is gone, the promise is gone too and get() finds a ready state.
-    std::atomic<bool> job_released{false};
-    struct release_marker {
-        explicit release_marker(std::atomic<bool>& flag) : released(flag) {}
-        release_marker(const release_marker&) = delete;
-        release_marker& operator=(const release_marker&) = delete;
-        ~release_marker() { released.store(true, std::memory_order_release); }
-        std::atomic<bool>& released;
-    };
-    auto marker = std::make_shared<release_marker>(job_released);
-
-    auto future = pool_->submit([&counter, marker]{
+    auto future = pool_->submit([&counter]{
         counter.fetch_add(1);
     });
-    marker.reset();
-
-    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(10);
-    while (!job_released.load(std::memory_order_acquire)
-           && std::chrono::steady_clock::now() < deadline) {
-        std::this_thread::yield();
-    }
-    ASSERT_TRUE(job_released.load(std::memory_order_acquire))
-        << "the worker did not destroy the job within 10 seconds";
 
     future.get();  // Should not throw
     EXPECT_EQ(counter.load(), 1);

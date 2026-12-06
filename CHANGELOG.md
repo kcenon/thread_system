@@ -37,6 +37,10 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Stray root files `ANALYSIS_README.md` and `README_KO_UPDATE_NOTES.md` ([#698](https://github.com/kcenon/thread_system/issues/698))
 - No-op `THREAD_ENABLE_LOCKFREE_QUEUE` CMake option from `CMakeLists.txt` and the vcpkg port ([#777](https://github.com/kcenon/thread_system/issues/777))
 
+### Infrastructure
+
+- Add `tsan.supp` to narrowly suppress the uninstrumented `libc++.so.1` `std::promise` / `__assoc_sub_state` teardown false positive in `Sanitizer / thread`, re-enabling 6 previously excluded `ExecutorAdapterTest` and `UnifiedSubmitTest` cases under TSan ([#759](https://github.com/kcenon/thread_system/issues/759))
+
 ## [1.0.0] - 2026-04-15
 
 ### Added
