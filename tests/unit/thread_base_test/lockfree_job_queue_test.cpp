@@ -919,3 +919,73 @@ TEST_F(LockFreeJobQueueTest, WeakMemoryModelReclamationOrdering) {
     // If we reach here without crash or hang, memory reclamation is correct
     SUCCEED();
 }
+
+// Every job must be delivered exactly once while nodes cycle through the pool
+// (Issue #773). A corrupted free list shows up here as a job that runs twice
+// or never. This is a stress check, not a proof: the ABA interleaving in
+// node_pool::acquire() needs a preemption at one specific point, so a pass
+// does not show its absence, but a duplicate or a missing job is a real
+// defect.
+TEST_F(LockFreeJobQueueTest, EveryJobIsDeliveredExactlyOnceUnderNodeReuse) {
+    lockfree_job_queue queue;
+
+    constexpr int NUM_PRODUCERS = 4;
+    constexpr int NUM_CONSUMERS = 4;
+    constexpr int JOBS_PER_PRODUCER = 5000;
+    constexpr int TOTAL_JOBS = NUM_PRODUCERS * JOBS_PER_PRODUCER;
+
+    std::vector<std::atomic<int>> runs(TOTAL_JOBS);
+    std::atomic<int> consumed{0};
+    std::atomic<bool> gave_up{false};
+
+    std::vector<std::thread> threads;
+
+    for (int p = 0; p < NUM_PRODUCERS; ++p) {
+        threads.emplace_back([&, p]() {
+            for (int i = 0; i < JOBS_PER_PRODUCER; ++i) {
+                const int id = p * JOBS_PER_PRODUCER + i;
+                auto job = std::make_unique<callback_job>([&runs, id]() -> kcenon::common::VoidResult {
+                    runs[id].fetch_add(1, std::memory_order_relaxed);
+                    return kcenon::common::ok();
+                });
+                EXPECT_FALSE(queue.enqueue(std::move(job)).is_err());
+            }
+        });
+    }
+
+    // Consumers stop when every job has been taken, or at the deadline so a
+    // lost job fails the test instead of hanging it.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    for (int c = 0; c < NUM_CONSUMERS; ++c) {
+        threads.emplace_back([&]() {
+            while (consumed.load(std::memory_order_acquire) < TOTAL_JOBS) {
+                auto result = queue.dequeue();
+                if (result.is_ok()) {
+                    EXPECT_FALSE(result.value()->do_work().is_err());
+                    consumed.fetch_add(1, std::memory_order_acq_rel);
+                } else if (std::chrono::steady_clock::now() > deadline) {
+                    gave_up.store(true, std::memory_order_release);
+                    return;
+                } else {
+                    std::this_thread::yield();
+                }
+            }
+        });
+    }
+
+    for (auto& t : threads) {
+        t.join();
+    }
+
+    EXPECT_FALSE(gave_up.load());
+    EXPECT_EQ(consumed.load(), TOTAL_JOBS);
+
+    int wrong = 0;
+    for (int id = 0; id < TOTAL_JOBS; ++id) {
+        if (runs[id].load(std::memory_order_relaxed) != 1) {
+            ++wrong;
+        }
+    }
+    EXPECT_EQ(wrong, 0) << "jobs that did not run exactly once";
+    EXPECT_TRUE(queue.empty());
+}

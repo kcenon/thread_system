@@ -235,6 +235,14 @@ private:
      * Shared via shared_ptr so retire callbacks remain valid after queue
      * destruction (the hazard pointer domain is a process-wide singleton
      * and may invoke deleters after the queue is destroyed).
+     *
+     * ABA: a pop compares only the head pointer, so it would be wrong if the
+     * head node left the list and came back between reading its next pointer
+     * and the compare-exchange. acquire() prevents that with a hazard
+     * pointer: a node returns to the list only through hazard pointer
+     * reclamation, which skips a node that is protected. For this to hold,
+     * release() must only be called from the reclamation callback or for a
+     * node that was never shared (see retire_node()).
      */
     class node_pool {
     public:
@@ -257,29 +265,50 @@ private:
         /**
          * @brief Acquire a node from the pool, or allocate a new one
          * @param job_data Job to store in the node
+         * @param guard Hazard guard of the calling thread, used to protect
+         *        the list head during the pop and cleared before returning
          * @return Pointer to a ready-to-use node
          */
-        node* acquire(std::unique_ptr<job>&& job_data) {
-            node* head = free_list_.load(std::memory_order_acquire);
-            while (head) {
+        node* acquire(std::unique_ptr<job>&& job_data, safe_hazard_guard& guard) {
+            while (true) {
+                node* head = free_list_.load(std::memory_order_seq_cst);
+                if (head == nullptr) {
+                    break;
+                }
+
+                // Protect the head, then check that it is still the head.
+                // From here on it cannot be reclaimed and pushed back, so a
+                // successful compare-exchange means it never left the list
+                // and the next pointer read below is still its successor.
+                guard.protect(head);
+                if (head != free_list_.load(std::memory_order_seq_cst)) {
+                    continue;
+                }
+
+                node* next = head->next.load(std::memory_order_acquire);
                 if (free_list_.compare_exchange_weak(
-                        head, head->next.load(std::memory_order_relaxed),
-                        std::memory_order_acq_rel,
-                        std::memory_order_acquire)) {
+                        head, next,
+                        std::memory_order_seq_cst,
+                        std::memory_order_relaxed)) {
+                    guard.clear();
                     // Reuse pooled node — reset fields
                     head->data = std::move(job_data);
                     head->next.store(nullptr, std::memory_order_relaxed);
                     return head;
                 }
-                // head is updated by CAS on failure, retry
             }
             // Pool empty — allocate fresh node
+            guard.clear();
             return new node(std::move(job_data));
         }
 
         /**
          * @brief Return a retired node to the pool for reuse
          * @param n Node to recycle (must have been fully retired by HP scan)
+         *
+         * Never call this directly for a node that came from acquire():
+         * another thread may still hold it as the list head in its own
+         * acquire(). Use lockfree_job_queue::retire_node() instead.
          */
         void release(node* n) {
             if (!n) return;
