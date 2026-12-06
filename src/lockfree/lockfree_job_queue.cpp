@@ -55,6 +55,9 @@ lockfree_job_queue::~lockfree_job_queue() {
     while (true) {
         auto result = dequeue();
         if (result.is_err()) {
+            if (result.error().code == static_cast<int>(error_code::queue_busy)) {
+                continue;  // gave up after retries; the queue is not empty
+            }
             break;
         }
         // Jobs are destroyed when unique_ptr goes out of scope
@@ -90,6 +93,11 @@ auto lockfree_job_queue::enqueue(std::unique_ptr<job>&& job_ptr, int max_retries
     // The pop borrows hp_tail to protect the free list head against ABA.
     node* new_node = pool_->acquire(std::move(job_ptr), hp_tail);
 
+    // Count the job before it becomes visible. A consumer can dequeue it as
+    // soon as it is linked; counting afterwards would let that consumer's
+    // decrement run first and wrap the unsigned counter below zero.
+    approximate_size_.fetch_add(1, std::memory_order_relaxed);
+
     // Limit retries to prevent infinite loop during concurrent mode switching
     for (int retry = 0; retry < max_retries; ++retry) {
         // Read current tail
@@ -121,9 +129,6 @@ auto lockfree_job_queue::enqueue(std::unique_ptr<job>&& job_ptr, int max_retries
                         std::memory_order_seq_cst,
                         std::memory_order_relaxed);
 
-                    // Update size (relaxed - just for monitoring)
-                    approximate_size_.fetch_add(1, std::memory_order_relaxed);
-
                     return common::ok();  // Success
                 }
                 backoff(retry);
@@ -143,6 +148,7 @@ auto lockfree_job_queue::enqueue(std::unique_ptr<job>&& job_ptr, int max_retries
     // back and report error. The node was never linked, so no other thread
     // reads its data and moving the job out is safe.
     job_ptr = std::move(new_node->data);
+    approximate_size_.fetch_sub(1, std::memory_order_relaxed);
 
     // The node goes through hazard pointer reclamation, not straight to the
     // pool: a thread inside node_pool::acquire() may still protect it as the
@@ -250,9 +256,10 @@ auto lockfree_job_queue::dequeue() -> common::Result<std::unique_ptr<job>> {
         }
     }
 
-    // If we exhausted retries, report queue as empty
-    // This is safe because the caller will retry if needed
-    return common::error_info{static_cast<int>(error_code::queue_empty), "Queue is empty", "thread_system"};
+    // If we exhausted retries, report the queue as busy, not as empty: the
+    // caller must be able to tell "nothing there" from "gave up", for example
+    // when it drains the queue during a mode switch.
+    return common::error_info{static_cast<int>(error_code::queue_busy), "Queue is busy, retry later", "thread_system"};
 }
 
 // Check if queue is empty

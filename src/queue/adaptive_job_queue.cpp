@@ -4,6 +4,8 @@
 
 #include <kcenon/thread/queue/adaptive_job_queue.h>
 
+#include <thread>
+
 namespace kcenon::thread {
 
 // ============================================
@@ -66,7 +68,27 @@ auto adaptive_job_queue::enqueue(std::unique_ptr<job>&& j) -> common::VoidResult
         return common::error_info{static_cast<int>(error_code::invalid_argument), "Cannot enqueue null job", "thread_system"};
     }
 
-    mode current = current_mode_.load(std::memory_order_acquire);
+    // Announce which queue this enqueue uses, then confirm the mode. If a
+    // mode switch got in between, withdraw and choose again: the migration
+    // may already have drained that queue. See in_flight_enqueues_.
+    mode current;
+    while (true) {
+        current = current_mode_.load(std::memory_order_seq_cst);
+        auto& announced = in_flight_enqueues_[mode_index(current)];
+        announced.fetch_add(1, std::memory_order_seq_cst);
+        if (current_mode_.load(std::memory_order_seq_cst) == current) {
+            break;
+        }
+        announced.fetch_sub(1, std::memory_order_seq_cst);
+    }
+
+    // Withdraw the announcement on every exit path, including an exception
+    // from the wrapped queue: a count that stays up would block migration.
+    struct in_flight_guard {
+        std::atomic<int>& count;
+        ~in_flight_guard() { count.fetch_sub(1, std::memory_order_seq_cst); }
+    } announced_guard{in_flight_enqueues_[mode_index(current)]};
+
     common::VoidResult result = (current == mode::mutex)
         ? mutex_queue_->enqueue(std::move(j))
         : lockfree_queue_->enqueue(std::move(j));
@@ -148,13 +170,11 @@ auto adaptive_job_queue::empty() const -> bool {
 }
 
 auto adaptive_job_queue::size() const -> std::size_t {
-    mode current = current_mode_.load(std::memory_order_acquire);
-
-    if (current == mode::mutex) {
-        return mutex_queue_->size();
-    } else {
-        return lockfree_queue_->size();
-    }
+    // Count both queues. Outside a mode switch the queue of the other mode
+    // is empty, so this is the size of the active queue; during a switch,
+    // and for a job that migration had to leave behind after stop(), it
+    // still counts every job once.
+    return mutex_queue_->size() + lockfree_queue_->size();
 }
 
 auto adaptive_job_queue::clear() -> void {
@@ -165,6 +185,9 @@ auto adaptive_job_queue::clear() -> void {
     while (true) {
         auto result = lockfree_queue_->dequeue();
         if (result.is_err()) {
+            if (result.error().code == static_cast<int>(error_code::queue_busy)) {
+                continue;  // gave up under contention; the queue is not empty
+            }
             break;
         }
         // Jobs are destroyed when unique_ptr goes out of scope
@@ -270,12 +293,14 @@ adaptive_job_queue::accuracy_guard::accuracy_guard(adaptive_job_queue& queue)
     , active_(true) {
 
     // Increment guard count
-    int prev_count = queue_->accuracy_guard_count_.fetch_add(1, std::memory_order_acq_rel);
+    queue_->accuracy_guard_count_.fetch_add(1, std::memory_order_acq_rel);
 
-    // If this is the first guard and not already in mutex mode, switch
-    if (prev_count == 0 && previous_mode_ != mode::mutex) {
-        queue_->migrate_to_mode(mode::mutex);
-    }
+    // Every guard goes through migrate_to_mode(): the first one performs
+    // the switch, and a guard created while that switch is still running
+    // waits for it on migration_mutex_ instead of returning early with jobs
+    // still in the lock-free queue. The call returns at once when the queue
+    // is already in mutex mode.
+    queue_->migrate_to_mode(mode::mutex);
 }
 
 adaptive_job_queue::accuracy_guard::~accuracy_guard() {
@@ -342,7 +367,16 @@ void adaptive_job_queue::migrate_to_mode(mode target) {
     // This ensures new enqueues go to the target queue while we drain,
     // preventing an infinite drain loop where the producer keeps adding
     // to the source queue faster than we can drain it.
-    current_mode_.store(target, std::memory_order_release);
+    current_mode_.store(target, std::memory_order_seq_cst);
+
+    // Wait for the enqueues that chose the old queue before the switch.
+    // After this, no enqueue can land in the old queue until the mode is
+    // switched back, so the drain below leaves it empty. See
+    // in_flight_enqueues_ for why both sides need seq_cst.
+    auto& old_in_flight = in_flight_enqueues_[mode_index(current)];
+    while (old_in_flight.load(std::memory_order_seq_cst) != 0) {
+        std::this_thread::yield();
+    }
 
     if (target == mode::mutex) {
         // Migrate from lock-free to mutex
@@ -350,6 +384,12 @@ void adaptive_job_queue::migrate_to_mode(mode target) {
         while (true) {
             auto result = lockfree_queue_->dequeue();
             if (result.is_err()) {
+                if (result.error().code == static_cast<int>(error_code::queue_busy)) {
+                    // The dequeue gave up under contention with consumers.
+                    // The queue is not known to be empty: keep draining.
+                    std::this_thread::yield();
+                    continue;
+                }
                 break;
             }
             auto moved_job = std::move(result.value());

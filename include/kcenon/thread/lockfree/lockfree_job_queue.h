@@ -132,7 +132,9 @@ public:
      * @return common::Result<std::unique_ptr<job>> The dequeued job or error
      *
      * @note Lock-free operation (system-wide progress guaranteed)
-     * @note Returns empty result if queue is empty (not an error)
+     * @note Returns error_code::queue_empty when the queue is empty, and
+     *       error_code::queue_busy when it gave up after its retry limit
+     *       under contention; in that case the queue may still hold jobs
      * @note Uses Hazard Pointers to protect nodes from premature deletion
      * @note Retired nodes are eventually reclaimed by the HP domain
      *
