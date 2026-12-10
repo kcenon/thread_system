@@ -17,10 +17,10 @@ add_executable(typed_scheduling_benchmark
 #    typed_lockfree_benchmark.cpp
 #)
 
-# Queue comparison benchmark
-add_executable(queue_comparison_benchmark
-    queue_comparison_benchmark.cpp
-)
+# Queue comparison benchmark (disabled - source file removed)
+#add_executable(queue_comparison_benchmark
+#    queue_comparison_benchmark.cpp
+#)
 
 # Typed scheduling benchmark with Google Benchmark
 add_executable(typed_scheduling_benchmark_google
@@ -30,7 +30,6 @@ add_executable(typed_scheduling_benchmark_google
 # Set common properties for all priority benchmarks
 set(TYPED_BENCHMARK_TARGETS
     typed_scheduling_benchmark
-    queue_comparison_benchmark
     typed_scheduling_benchmark_google
 )
 
