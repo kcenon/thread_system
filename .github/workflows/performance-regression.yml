@@ -1,0 +1,39 @@
+name: Performance Regression
+
+on:
+  pull_request:
+    branches: [main]
+    paths:
+      - 'include/**'
+      - 'src/**'
+      - 'tests/benchmarks/**'
+      - 'CMakeLists.txt'
+      - '.github/workflows/performance-regression.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+  pull-requests: write
+
+jobs:
+  performance-regression:
+    uses: kcenon/common_system/.github/workflows/reusable-perf-regression.yml@main
+    with:
+      apt-packages: 'cmake ninja-build g++ libbenchmark-dev'
+      repetitions: 5
+      threshold-pct: 10
+      comment-title: 'thread_system Performance A/B Report'
+      build-cmd: |
+        cmake -B "$BUILD_DIR" -G Ninja \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DBUILD_BENCHMARKS=ON \
+          -DKCENON_WITH_COMMON_SYSTEM=OFF \
+          -DBUILD_TESTING=OFF \
+          -DBUILD_INTEGRATION_TESTS=OFF
+        cmake --build "$BUILD_DIR" --target gbench_thread_pool -j
+      run-cmd: |
+        BIN="$(find "$BUILD_DIR" -type f -name gbench_thread_pool -perm -111 | head -n 1)"
+        "$BIN" \
+          --benchmark_format=json \
+          --benchmark_out="$PERF_OUT" \
+          --benchmark_min_time=0.2s
