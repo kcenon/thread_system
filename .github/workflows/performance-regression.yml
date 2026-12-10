@@ -23,11 +23,22 @@ jobs:
       repetitions: 5
       threshold-pct: 10
       comment-title: 'thread_system Performance A/B Report'
+      setup-cmd: |
+        git clone --depth 1 https://github.com/kcenon/common_system.git "$WORKSPACE_ROOT/common_system"
+        cmake -B "$WORKSPACE_ROOT/build-common" -S "$WORKSPACE_ROOT/common_system" -G Ninja \
+          -DCMAKE_BUILD_TYPE=Release \
+          -DCOMMON_BUILD_TESTS=OFF \
+          -DCOMMON_BUILD_EXAMPLES=OFF \
+          -DCOMMON_BUILD_BENCHMARKS=OFF \
+          -DCOMMON_HEADER_ONLY=ON \
+          -DCMAKE_INSTALL_PREFIX="$WORKSPACE_ROOT/deps-install"
+        cmake --install "$WORKSPACE_ROOT/build-common"
       build-cmd: |
         cmake -B "$BUILD_DIR" -G Ninja \
           -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_PREFIX_PATH="$WORKSPACE_ROOT/deps-install" \
+          -DBUILD_WITH_COMMON_SYSTEM=ON \
           -DBUILD_BENCHMARKS=ON \
-          -DKCENON_WITH_COMMON_SYSTEM=OFF \
           -DBUILD_TESTING=OFF \
           -DBUILD_INTEGRATION_TESTS=OFF
         cmake --build "$BUILD_DIR" --target gbench_thread_pool -j
