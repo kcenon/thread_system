@@ -1,74 +1,86 @@
-name: Nightly Stress Tests
+name: Scheduled Stress Tests
 
 on:
   schedule:
-    - cron: '0 2 * * *'  # 2 AM UTC daily
+    # Weekly staggered schedule (Sunday 02:47 UTC)
+    - cron: '47 2 * * 0'
+  pull_request:
+    branches: [main]
+    paths:
+      - '.github/workflows/stress-tests.yml'
+      - 'tests/integration_tests/stress/**'
   workflow_dispatch:
     inputs:
-      duration:
-        description: 'Test duration in seconds'
+      full_duration:
+        description: 'Run full unshortened stress duration (unset CI=true)'
         required: false
-        default: '300'
-      scenarios:
-        description: 'Scenarios to run (all, sustained, burst, memory)'
-        required: false
-        default: 'all'
+        default: 'false'
+        type: boolean
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}-${{ github.event_name == 'schedule' && 'schedule' || 'ci' }}
+  cancel-in-progress: true
 
 jobs:
   stress-test:
-    runs-on: ubuntu-latest
-    timeout-minutes: 120
+    name: Stress Tests (Ubuntu)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 90
 
     steps:
-      - name: Checkout
+      - name: Checkout thread_system
         uses: actions/checkout@v7
+        with:
+          path: thread_system
 
-      - name: Setup CMake
-        uses: lukka/get-cmake@latest
+      - name: Checkout common_system
+        uses: actions/checkout@v7
+        with:
+          repository: kcenon/common_system
+          ref: main
+          path: common_system
 
-      - name: Install Dependencies
+      - name: Install dependencies
         run: |
           sudo apt-get update
-          sudo apt-get install -y libgtest-dev cmake
+          sudo apt-get install -y cmake ninja-build libgtest-dev
 
-      - name: Checkout common_system (optional)
-        continue-on-error: true
+      - name: Configure CMake
+        working-directory: thread_system
         run: |
-          cd ..
-          if [ ! -d "common_system" ]; then
-            git clone https://github.com/kcenon/common_system.git || echo "common_system not available"
-          fi
-
-      - name: Configure
-        run: |
-          BUILD_WITH_COMMON="OFF"
-          if [ -d "../common_system" ]; then
-            BUILD_WITH_COMMON="ON"
-          fi
-
-          cmake -B build \
+          cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DKCENON_WITH_COMMON_SYSTEM=$BUILD_WITH_COMMON \
-            -DBUILD_STRESS_TESTS=ON \
-            -DCMAKE_CXX_FLAGS="-O2"
+            -DKCENON_WITH_COMMON_SYSTEM=ON \
+            -DBUILD_TESTS=ON \
+            -DBUILD_INTEGRATION_TESTS=ON \
+            -DBUILD_STRESS_TESTS=ON
 
-      - name: Build
-        run: cmake --build build -j$(nproc)
+      - name: Build stress tests
+        working-directory: thread_system
+        run: cmake --build build --target stress_tests --parallel
 
-      - name: Run Stress Tests
+      - name: Run StressTests suite (strict gate)
+        working-directory: thread_system
         run: |
-          cd build
-          STRESS_DURATION=${{ github.event.inputs.duration || '300' }}
-          export CI=true
+          mkdir -p stress_results
+          if [ "${{ github.event.inputs.full_duration }}" = "true" ]; then
+            unset CI
+          else
+            export CI=true
+          fi
+          ctest --test-dir build \
+            -R "^StressTests$" \
+            --no-tests=error \
+            --output-on-failure \
+            --timeout 3600 \
+            --output-junit stress_results/stress-junit.xml
 
-          # Run sustained load test
-          timeout 3600 ctest -R "SustainedLoad" --output-on-failure || true
-
-          # Collect results
-          echo "Stress test completed"
-
-      - name: Collect System Metrics
+      - name: Write step summary and system info
         if: always()
+        working-directory: thread_system
         run: |
           mkdir -p stress_results
           cat > stress_results/system_info.json << EOF
@@ -77,66 +89,77 @@ jobs:
             "runner": "${{ runner.os }}",
             "cpu_count": $(nproc),
             "memory_mb": $(free -m | awk '/^Mem:/{print $2}'),
-            "duration_requested": "${{ github.event.inputs.duration || '300' }}"
+            "full_duration": "${{ github.event.inputs.full_duration || 'false' }}"
           }
           EOF
+          echo "## Thread System Stress Tests" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Event: \`${{ github.event_name }}\`" >> "$GITHUB_STEP_SUMMARY"
+          echo "- Full duration: \`${{ github.event.inputs.full_duration || 'false' }}\`" >> "$GITHUB_STEP_SUMMARY"
 
-      - name: Upload Results
+      - name: Upload results
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: stress-test-results-${{ github.run_number }}
-          path: stress_results/
+          path: thread_system/stress_results/
           retention-days: 30
 
   stress-test-macos:
-    runs-on: macos-latest
+    name: Stress Tests (macOS)
+    runs-on: macos-15
     timeout-minutes: 60
     if: github.event_name == 'workflow_dispatch'
 
     steps:
-      - name: Checkout
+      - name: Checkout thread_system
         uses: actions/checkout@v7
+        with:
+          path: thread_system
 
-      - name: Setup CMake
-        uses: lukka/get-cmake@latest
+      - name: Checkout common_system
+        uses: actions/checkout@v7
+        with:
+          repository: kcenon/common_system
+          ref: main
+          path: common_system
 
-      - name: Install Dependencies
-        run: brew install googletest
+      - name: Install dependencies
+        run: brew install cmake ninja googletest
 
-      - name: Checkout common_system (optional)
-        continue-on-error: true
+      - name: Configure CMake
+        working-directory: thread_system
         run: |
-          cd ..
-          if [ ! -d "common_system" ]; then
-            git clone https://github.com/kcenon/common_system.git || echo "common_system not available"
-          fi
-
-      - name: Configure
-        run: |
-          BUILD_WITH_COMMON="OFF"
-          if [ -d "../common_system" ]; then
-            BUILD_WITH_COMMON="ON"
-          fi
-
-          cmake -B build \
+          cmake -S . -B build -G Ninja \
             -DCMAKE_BUILD_TYPE=Release \
-            -DKCENON_WITH_COMMON_SYSTEM=$BUILD_WITH_COMMON \
+            -DKCENON_WITH_COMMON_SYSTEM=ON \
+            -DBUILD_TESTS=ON \
+            -DBUILD_INTEGRATION_TESTS=ON \
             -DBUILD_STRESS_TESTS=ON
 
-      - name: Build
-        run: cmake --build build -j$(sysctl -n hw.ncpu)
+      - name: Build stress tests
+        working-directory: thread_system
+        run: cmake --build build --target stress_tests --parallel
 
-      - name: Run Stress Tests
+      - name: Run StressTests suite (strict gate)
+        working-directory: thread_system
         run: |
-          cd build
-          export CI=true
-          ctest -R "SustainedLoad" --output-on-failure || true
+          mkdir -p stress_results
+          if [ "${{ github.event.inputs.full_duration }}" = "true" ]; then
+            unset CI
+          else
+            export CI=true
+          fi
+          ctest --test-dir build \
+            -R "^StressTests$" \
+            --no-tests=error \
+            --output-on-failure \
+            --timeout 3600 \
+            --output-junit stress_results/stress-junit-macos.xml
 
-      - name: Upload Results
+      - name: Upload results
         if: always()
         uses: actions/upload-artifact@v7
         with:
           name: stress-test-results-macos-${{ github.run_number }}
-          path: stress_results/
+          path: thread_system/stress_results/
           retention-days: 30
