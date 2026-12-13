@@ -1,0 +1,8 @@
+# ThreadSanitizer suppressions for kcenon/thread_system
+#
+# Prebuilt libc++ shared library (libc++.so.1) on Ubuntu runners is not
+# compiled with -fsanitize=thread. Suppress known false positives inside
+# uninstrumented std::promise / std::future shared-state teardown while
+# keeping all kcenon::thread code instrumented.
+race:std::__1::promise<*>::~promise
+race:std::__1::__assoc_sub_state
