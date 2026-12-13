@@ -1,0 +1,13 @@
+{
+  "name": "thread_system-soak",
+  "description": "Diagnostic and 24h soak configuration for thread_system StressTests and lock-free queue churn",
+  "sample_interval_seconds": 2.0,
+  "warmup_seconds": 120.0,
+  "thresholds": {
+    "max_rss_growth_kb_per_hour": 10240.0,
+    "max_rss_ratio": 2.0,
+    "max_rss_mb": 512.0,
+    "max_fd_delta": 16,
+    "max_close_wait": 16
+  }
+}
