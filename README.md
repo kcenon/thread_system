@@ -8,11 +8,12 @@
 
 # Thread System
 
+**Status: active** | **Latest published release:** [v1.0.0](https://github.com/kcenon/thread_system/releases/tag/v1.0.0)
+
 > **Language:** **English** | [한국어](README.kr.md)
 
 A modern C++20 multithreading framework designed to democratize concurrent programming.
 
-Latest stable release: [v1.0.0](https://github.com/kcenon/thread_system/releases/tag/v1.0.0).
 Release tags use `vMAJOR.MINOR.PATCH`; the v1.0.0 root package manifest and CMake project both declare `1.0.0`.
 See the [release metadata notes](docs/RELEASE_METADATA.md) for historical version discrepancies and the source-local vcpkg port version.
 
@@ -62,7 +63,7 @@ Thread System is a comprehensive multithreading framework that provides intuitiv
 - **CMake 3.20+**
 - **[common_system](https://github.com/kcenon/common_system)**: Required dependency (must be cloned alongside thread_system)
 
-> **⚠️ Downstream Impact**: Systems that depend on thread_system (monitoring_system, database_system, network_system) inherit these compiler requirements. When building the full ecosystem, ensure your compiler meets GCC 13+/Clang 17+.
+> **⚠️ Downstream Impact**: Systems that depend on thread_system (required by monitoring_system, network_system, messaging_system, file_trans_system, pacs_system, pacs_bridge [integrated], and dicom_viewer [transitive]; optional for logger_system and database_system) inherit these compiler requirements. When building the full ecosystem, ensure your compiler meets GCC 13+/Clang 17+.
 
 ### Installation
 
@@ -353,25 +354,68 @@ cmake --build build --target docs
 
 ### Ecosystem Dependency Map
 
+Solid arrows = required ecosystem dependencies; dashed arrows = optional or integration-mode dependencies.
+
 ```mermaid
 graph TD
-    A[common_system] --> B[thread_system]
-    A --> C[container_system]
-    B --> D[logger_system]
-    B --> E[monitoring_system]
-    D --> F[database_system]
-    E --> F
-    F --> G[network_system]
-    G --> H[pacs_system]
+    common["Tier 0: common_system"]
+    thread["Tier 1: thread_system"]
+    container["Tier 1: container_system"]
+    logger["Tier 2: logger_system"]
+    monitoring["Tier 3: monitoring_system"]
+    database["Tier 3: database_system"]
+    network["Tier 4: network_system (Zero-Asio)"]
+    messaging["Tier 5: messaging_system (experimental)"]
+    file_trans["Tier 5: file_trans_system"]
+    pacs["Tier 5: pacs_system"]
+    bridge["Tier 6: pacs_bridge"]
+    viewer["Tier 6: dicom_viewer"]
 
-    style B fill:#f9f,stroke:#333,stroke-width:3px
+    thread --> common
+    container --> common
+    logger --> common
+    logger -.-> thread
+    monitoring --> common
+    monitoring --> thread
+    monitoring -.-> logger
+    monitoring -.-> network
+    database --> common
+    database -.-> thread
+    database -.-> container
+    database -.-> logger
+    database -.-> monitoring
+    network --> common
+    network --> thread
+    messaging --> common
+    messaging --> thread
+    messaging --> container
+    messaging -.-> network
+    messaging -.-> logger
+    messaging -.-> monitoring
+    messaging -.-> database
+    file_trans --> common
+    file_trans --> thread
+    file_trans --> container
+    file_trans --> network
+    file_trans -.-> logger
+    pacs --> common
+    pacs --> thread
+    pacs --> container
+    pacs --> logger
+    pacs --> network
+    pacs -.-> database
+    pacs -.-> monitoring
+    bridge -.-> pacs
+    bridge -.-> messaging
+    bridge -.-> network
+    viewer --> pacs
 ```
 
 > **Ecosystem reference**:
-> [common_system](https://github.com/kcenon/common_system) — Tier 0: IExecutor interface and Result&lt;T&gt; pattern
-> [logger_system](https://github.com/kcenon/logger_system) — Tier 2: Async logging (optional consumer)
-> [monitoring_system](https://github.com/kcenon/monitoring_system) — Tier 3: Metrics collection (consumer)
-> [network_system](https://github.com/kcenon/network_system) — Tier 4: Transport layer (consumer)
+> - [common_system](https://github.com/kcenon/common_system) — Tier 0: `IExecutor` interface and `Result<T>` pattern (required dependency)
+> - Required consumers: [monitoring_system](https://github.com/kcenon/monitoring_system), [network_system](https://github.com/kcenon/network_system), [messaging_system](https://github.com/kcenon/messaging_system), [file_trans_system](https://github.com/kcenon/file_trans_system), [pacs_system](https://github.com/kcenon/pacs_system), [pacs_bridge](https://github.com/kcenon/pacs_bridge) (integrated), [dicom_viewer](https://github.com/kcenon/dicom_viewer) (transitive)
+> - Optional consumers: [logger_system](https://github.com/kcenon/logger_system), [database_system](https://github.com/kcenon/database_system)
+> - Full ecosystem documentation: [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md) | [kcenon Ecosystem Overview](https://github.com/kcenon/common_system/blob/main/docs/ECOSYSTEM_OVERVIEW.md)
 
 ### Project Ecosystem
 
@@ -396,7 +440,7 @@ logger_system    monitoring_system
 - **Performance-optimized**: Each system optimized for its domain
 - **Unified ecosystem**: Consistent API design
 
-**🌐 [Ecosystem Integration Guide →](docs/ECOSYSTEM.md)**
+**🌐 [Ecosystem Integration Guide →](docs/ECOSYSTEM.md)** | **[kcenon Ecosystem Overview →](https://github.com/kcenon/common_system/blob/main/docs/ECOSYSTEM_OVERVIEW.md)**
 
 ---
 
