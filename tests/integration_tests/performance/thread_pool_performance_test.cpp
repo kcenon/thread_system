@@ -81,8 +81,9 @@ TEST_F(ThreadPoolPerformanceTest, JobSubmissionLatency) {
               << "  P95 latency: " << metrics.p95() << " ns\n"
               << "  P99 latency: " << metrics.p99() << " ns\n";
 
-    // Baseline expectation: P50 < 1000ns (1µs)
-    EXPECT_LT(metrics.p50(), 1'000);
+    // Baseline expectation: P50 < 1000ns (1us) locally; allow 5000ns on shared CI runners
+    const auto max_p50_ns = std::getenv("CI") ? 5'000 : 1'000;
+    EXPECT_LT(metrics.p50(), max_p50_ns);
 }
 
 TEST_F(ThreadPoolPerformanceTest, ThroughputEmptyJobs) {
