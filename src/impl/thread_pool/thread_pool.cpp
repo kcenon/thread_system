@@ -30,20 +30,21 @@ namespace common_ns = common;
 // Initialize static member
 std::atomic<std::uint32_t> thread_pool::next_pool_instance_id_{0};
 /**
- * @brief Constructs a thread pool with adaptive job queue.
+ * @brief Constructs a thread pool with a mutex-based job queue.
  *
  * Implementation details:
  * - Initializes with provided thread title for identification
- * - Creates adaptive job queue that automatically optimizes based on contention
+ * - Creates a job_queue (mutex-based FIFO) that the workers share
  * - Pool starts in stopped state (start_pool_ = false)
  * - No workers are initially assigned (workers_ is empty)
  * - Stores thread context for logging and monitoring
  * - Creates pool-level cancellation token for hierarchical cancellation
  *
- * Adaptive Queue Strategy:
- * - ADAPTIVE mode automatically switches between mutex and lock-free implementations
- * - Provides optimal performance across different contention levels
- * - Eliminates need for manual queue strategy selection
+ * Queue:
+ * - The pool does not use adaptive_job_queue or a lock-free queue
+ * - Another job_queue can be given to the constructor that takes a custom queue
+ * - A pool built with a policy_queue adapter does not accept workers yet (see
+ *   enqueue(std::unique_ptr<thread_worker>&&))
  *
  * @param thread_title Descriptive name for this thread pool instance
  * @param context Thread context providing logging and monitoring services
@@ -341,7 +342,11 @@ auto thread_pool::enqueue(std::unique_ptr<job>&& job) -> common::VoidResult {
     // Record metrics and enqueue job
     metrics_service_->record_submission();
 
-    auto start_time = std::chrono::steady_clock::now();
+    // Basic counters are always collected; clock reads and queue-depth samples
+    // are only useful when the optional enhanced metrics consume them.
+    const bool measure_latency = metrics_service_->is_enhanced_metrics_enabled();
+    const auto start_time = measure_latency ? std::chrono::steady_clock::now()
+                                           : std::chrono::steady_clock::time_point{};
 
     if (queue_adapter_) {
         auto enqueue_result = queue_adapter_->enqueue(std::move(job));
@@ -355,12 +360,15 @@ auto thread_pool::enqueue(std::unique_ptr<job>&& job) -> common::VoidResult {
         }
     }
 
-    auto end_time = std::chrono::steady_clock::now();
-    auto latency = std::chrono::duration_cast<std::chrono::nanoseconds>(end_time - start_time);
-    metrics_service_->record_enqueue_with_latency(latency);
-
-    auto queue_size = queue_adapter_ ? queue_adapter_->size() : job_queue_->size();
-    metrics_service_->record_queue_depth(queue_size);
+    if (measure_latency) {
+        const auto latency = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - start_time);
+        metrics_service_->record_enqueue_with_latency(latency);
+        const auto queue_size = queue_adapter_ ? queue_adapter_->size() : job_queue_->size();
+        metrics_service_->record_queue_depth(queue_size);
+    } else {
+        metrics_service_->record_enqueue();
+    }
 
     return common::ok();
 }
@@ -385,7 +393,11 @@ auto thread_pool::enqueue_batch(std::vector<std::unique_ptr<job>>&& jobs) -> com
     const auto batch_size = jobs.size();
     metrics_service_->record_submission(batch_size);
 
-    auto start_time = std::chrono::steady_clock::now();
+    // Basic counters are always collected; clock reads and queue-depth samples
+    // are only useful when the optional enhanced metrics consume them.
+    const bool measure_latency = metrics_service_->is_enhanced_metrics_enabled();
+    const auto start_time = measure_latency ? std::chrono::steady_clock::now()
+                                           : std::chrono::steady_clock::time_point{};
 
     if (queue_adapter_) {
         auto enqueue_result = queue_adapter_->enqueue_batch(std::move(jobs));
@@ -399,12 +411,15 @@ auto thread_pool::enqueue_batch(std::vector<std::unique_ptr<job>>&& jobs) -> com
         }
     }
 
-    auto end_time = std::chrono::steady_clock::now();
-    auto latency = std::chrono::duration_cast<std::chrono::nanoseconds>(end_time - start_time);
-    metrics_service_->record_enqueue_with_latency(latency, batch_size);
-
-    auto queue_size = queue_adapter_ ? queue_adapter_->size() : job_queue_->size();
-    metrics_service_->record_queue_depth(queue_size);
+    if (measure_latency) {
+        const auto latency = std::chrono::duration_cast<std::chrono::nanoseconds>(
+            std::chrono::steady_clock::now() - start_time);
+        metrics_service_->record_enqueue_with_latency(latency, batch_size);
+        const auto queue_size = queue_adapter_ ? queue_adapter_->size() : job_queue_->size();
+        metrics_service_->record_queue_depth(queue_size);
+    } else {
+        metrics_service_->record_enqueue(batch_size);
+    }
 
     return common::ok();
 }

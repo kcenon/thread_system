@@ -581,6 +581,40 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 		// Use release ordering to ensure job state is visible to cancellation thread
 		current_job_.store(current_job.get(), std::memory_order_release);
 
+		// Clears current_job_ and destroys the job under queue_mutex_ on every
+		// exit path, including stack unwinding. Without this, an exception
+		// thrown after the store above would destroy the job outside the mutex
+		// and leave current_job_ pointing at it for on_stop_requested() to
+		// dereference (Issue #771, same race as Issue #225).
+		struct current_job_guard
+		{
+			thread_worker& worker;
+			std::unique_ptr<job>& owned_job;
+			bool released{false};
+
+			void release()
+			{
+				if (released)
+				{
+					return;
+				}
+				released = true;
+
+				std::lock_guard<std::mutex> notify_lock(worker.queue_mutex_);
+				worker.current_job_.store(nullptr, std::memory_order_release);
+
+				// Destroy the job while holding the mutex: on_stop_requested()
+				// takes the same mutex before it reads current_job_.
+				owned_job.reset();
+
+				// Wake a set_job_queue() call that waits for the job to finish.
+				// The lock is held to avoid a lost wakeup.
+				worker.queue_cv_.notify_all();
+			}
+
+			~current_job_guard() { release(); }
+		} job_guard{*this, current_job};
+
 		// Record started event if tracing is enabled and sampled
 		if (should_trace)
 		{
@@ -598,7 +632,27 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 		}
 
 		// Execute the job's work method and capture the result
-		auto work_result = current_job->do_work();
+		// A job that throws is reported as a failed job instead of unwinding
+		// through the worker: the cleanup and accounting below must run for
+		// every job, and a type that does not derive from std::exception would
+		// otherwise leave the thread function and terminate the process.
+		auto work_result = [&current_job]() -> common::VoidResult
+		{
+			try
+			{
+				return current_job->do_work();
+			}
+			catch (const std::exception& e)
+			{
+				return common::error_info{static_cast<int>(error_code::job_execution_failed),
+					formatter::format("unhandled exception: {}", e.what()), "thread_system"};
+			}
+			catch (...)
+			{
+				return common::error_info{static_cast<int>(error_code::job_execution_failed),
+					"unhandled exception of unknown type", "thread_system"};
+			}
+		}();
 		std::uint64_t execution_duration_ns = 0;
 		if (started_time_point.has_value())
 		{
@@ -614,21 +668,7 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 		// Clear current job tracking and destroy job under mutex protection
 		// This prevents race condition with on_stop_requested() (Issue #225)
 		// The mutex ensures job is not accessed while being destroyed
-		{
-			std::lock_guard<std::mutex> notify_lock(queue_mutex_);
-			current_job_.store(nullptr, std::memory_order_release);
-
-			// Explicitly destroy the job while holding the mutex
-			// This is critical for thread safety - on_stop_requested() acquires
-			// the same mutex before accessing current_job_, ensuring it cannot
-			// access a job that is being destroyed
-			current_job.reset();
-
-			// Notify any waiting set_job_queue() that job has completed
-			// This allows queue replacement to proceed safely
-			// Lock is held to prevent lost wakeup between predicate check and wait
-			queue_cv_.notify_all();
-		}
+		job_guard.release();
 
 		// Update busy time and state transition for diagnostics
 		{

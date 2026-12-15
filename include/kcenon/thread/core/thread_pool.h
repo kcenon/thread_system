@@ -220,6 +220,11 @@ namespace kcenon::thread
 		 * This constructor allows using the new policy-based queue system with thread_pool.
 		 * Use adapters from <kcenon/thread/adapters/policy_queue_adapter.h>.
 		 *
+		 * @note Workers cannot be added to a pool created this way yet. The adapters in
+		 * policy_queue_adapter.h have no job_queue backend, and
+		 * enqueue(std::unique_ptr<thread_worker>&&) returns an error for them, so such
+		 * a pool runs no jobs.
+		 *
 		 * ### Example
 		 * @code
 		 * #include <kcenon/thread/adapters/policy_queue_adapter.h>

@@ -42,7 +42,7 @@ Thread System은 고성능 thread-safe 애플리케이션 구축을 위한 직�
 
 **핵심 가치(Key Value Propositions)**:
 - **검증된 품질**: 최근 100회 ci.yml 실행 기준 CI 성공률 94% (2026-03-19~2026-04-15, 2026-09-13 측정), 49% 코드 커버리지
-- **고성능**: 초당 1.16M 작업 처리(baseline), lock-free 큐 4배 성능 향상, 적응형 최적화
+- **고성능**: 초당 1.16M 작업 처리(baseline), 비차단(non-blocking) lock-free MPMC 큐 옵션, 적응형 최적화
 - **개발자 친화적**: 직관적 API, 포괄적 문서, 풍부한 예제
 - **유연한 아키텍처**: 선택적 logger/monitoring 통합이 가능한 모듈식 설계
 - **크로스 플랫폼**: 다중 컴파일러를 지원하는 Linux, macOS, Windows
@@ -50,7 +50,7 @@ Thread System은 고성능 thread-safe 애플리케이션 구축을 위한 직�
 **최신 업데이트(Latest Updates)**:
 - ✅ Queue API 간소화: 8개 구현 → 2개 공개 타입 (adaptive_job_queue, job_queue)
 - ✅ Hazard Pointer 구현 완료 - lock-free 큐가 프로덕션에 안전
-- ✅ Lock-free 큐로 4배 성능 향상 (71 μs vs 291 μs)
+- ✅ Lock-free 큐 핫 패스 최적화 (스레드별 hazard 회수 및 레코드 캐싱, `queue_contention_benchmark` 기준 4~15배 처리량 향상)
 - ✅ 향상된 동기화 프리미티브 및 취소 토큰
 
 ---
@@ -196,7 +196,7 @@ int main() {
 ## Core Features
 
 ### Thread Pool System
-- **표준 스레드 풀(Standard Thread Pool)**: 적응형 큐를 지원하는 다중 워커 풀
+- **표준 스레드 풀(Standard Thread Pool)**: mutex 기반 `job_queue` 위에서 동작하는 다중 워커 풀
 - **타입드 스레드 풀(Typed Thread Pool)**: 타입 인식 라우팅을 갖춘 우선순위 기반 스케줄링
 - **동적 워커 관리(Dynamic Worker Management)**: 런타임에 워커 추가/제거
 - **이중 API(Dual API)**: Result 기반(상세 오류)과 편의 API(간단)
@@ -210,6 +210,12 @@ Kent Beck의 Simple Design 원칙에 따라 이제 2개의 공개 큐 타입만 
 
 > **참고**: `bounded_job_queue`는 이제 선택적 `max_size` 파라미터를 갖춘 `job_queue`로 통합되었습니다.
 > 내부 구현(`lockfree_job_queue`, `concurrent_queue`)은 `detail::` 네임스페이스에 있습니다.
+
+> **`thread_pool`이 사용하는 큐**: `thread_pool`은 워커를 mutex 기반 `job_queue`(기본 큐 또는 생성자에 전달한 큐)
+> 위에서 실행합니다. `adaptive_job_queue`는 독립적으로 쓰는 큐이며 `thread_pool`은 이를 사용하지 않습니다.
+> `policy_queue` 어댑터(`make_standard_queue_adapter()`, `make_lockfree_queue_adapter()`)로 만든 풀은 아직
+> 워커를 받지 못하므로, 풀 워커를 lock-free 큐 위에서 실행할 수는 없습니다. lock-free 큐를 직접 쓰려면
+> `policy::performance_first`로 `adaptive_job_queue`를 생성하십시오.
 
 ### Advanced Features
 - **Hazard Pointers**: Lock-free 구조를 위한 안전한 메모리 회수
@@ -235,18 +241,18 @@ Kent Beck의 Simple Design 원칙에 따라 이제 2개의 공개 큐 타입만 
 |--------|-------|---------------|
 | **프로덕션 처리량** | 1.16M jobs/s | 10 워커, 실제 워크로드 |
 | **타입드 풀** | 1.24M jobs/s | 6 워커, 6.9% 향상 |
-| **Lock-free 큐** | 71 μs/op | Mutex 대비 4배 향상 |
+| **Lock-free 큐** | 2.4–16.2M pairs/s | 비차단 MPMC (`queue_contention_benchmark`, 1–16 스레드) |
 | **작업 지연 (P50)** | 77 ns | 마이크로초 이하 |
 | **메모리 기준선** | <1 MB | 8 워커 |
 | **스케일링 효율** | 96% | 8 워커까지 |
 
 ### Queue Performance Comparison
 
-| 큐 타입 | 지연 | 적합 대상 |
-|-----------|---------|----------|
-| Mutex Queue | 96 ns | 낮은 경합 (1-2 스레드) |
-| Adaptive (auto) | 96-320 ns | 가변 워크로드 |
-| Lock-free | 320 ns | 높은 경합 (8+ 스레드), 37% 향상 |
+| 큐 타입 | 특성 | 적합 대상 |
+|-----------|------|----------|
+| Mutex Queue (`job_queue`) | 블로킹 대기, 정확한 `size()`, `queue_contention_benchmark` 최고 처리량 (9.1–41.0M pairs/s, 1–16 스레드) | `thread_pool` 기본값 및 일반 워크로드 |
+| Adaptive (`adaptive_job_queue`) | 런타임 모드 전환 (`mutex` / `lock_free`) | 정확한 크기 보장과 비차단 모드 간 전환이 필요한 워크로드 |
+| Lock-free (`detail::lockfree_job_queue`) | 비차단 진행 보장 (`lock_free = true`, 스레드별 hazard 회수; 2.4–16.2M pairs/s, 1–16 스레드) | 뮤텍스 블로킹 없이 lock-free 진행 보장이 필요한 워크로드 |
 
 ### Worker Scaling
 
@@ -301,7 +307,7 @@ Optional Integration Projects (Separate Repos):
 ### Key Components
 
 - **thread_base**: 라이프사이클 관리를 갖춘 추상 스레드 클래스
-- **thread_pool**: 적응형 큐를 갖춘 다중 워커 풀
+- **thread_pool**: mutex 기반 `job_queue` 위에서 동작하는 다중 워커 풀
 - **typed_thread_pool**: 타입 인식 라우팅을 갖춘 우선순위 스케줄링
 - **adaptive_job_queue**: 자동 최적화 큐 (권장 기본값)
 - **job_queue**: 블로킹 대기 지원을 갖춘 Mutex 기반 큐

@@ -42,7 +42,7 @@ Thread System is a comprehensive multithreading framework that provides intuitiv
 
 **Key Value Propositions**:
 - **Well-Tested**: 94% CI success rate over the last 100 ci.yml runs (2026-03-19 to 2026-04-15, measured 2026-09-13), 49% code coverage
-- **High Performance**: 1.16M jobs/second baseline, 4x faster lock-free queues, adaptive optimization
+- **High Performance**: 1.16M jobs/second baseline, non-blocking lock-free MPMC queue option, adaptive optimization
 - **Developer Friendly**: Intuitive API, comprehensive documentation, rich examples
 - **Flexible Architecture**: Modular design with optional logger/monitoring integration
 - **Cross-Platform**: Linux, macOS, Windows support with multiple compilers
@@ -50,7 +50,7 @@ Thread System is a comprehensive multithreading framework that provides intuitiv
 **Latest Updates**:
 - ✅ Queue API simplified: 8 implementations → 2 public types (adaptive_job_queue, job_queue)
 - ✅ Hazard Pointer implementation completed - lock-free queue safe for production
-- ✅ 4x performance improvement with lock-free queue (71 μs vs 291 μs)
+- ✅ Lock-free queue hot path optimized (per-thread hazard reclamation & record caching, 4x–15x throughput gain in `queue_contention_benchmark`)
 - ✅ Enhanced synchronization primitives and cancellation tokens
 
 ---
@@ -196,7 +196,7 @@ int main() {
 ## Core Features
 
 ### Thread Pool System
-- **Standard Thread Pool**: Multi-worker pool with adaptive queue support
+- **Standard Thread Pool**: Multi-worker pool on a mutex-based `job_queue`
 - **Typed Thread Pool**: Priority-based scheduling with type-aware routing
 - **Dynamic Worker Management**: Add/remove workers at runtime
 - **Dual API**: Result-based (detailed errors) and convenience API (simple)
@@ -210,6 +210,12 @@ Following Kent Beck's Simple Design principle, we now offer only 2 public queue 
 
 > **Note**: `bounded_job_queue` is now merged into `job_queue` with optional `max_size` parameter.
 > Internal implementations (`lockfree_job_queue`, `concurrent_queue`) are in `detail::` namespace.
+
+> **Which queue does `thread_pool` use?** A `thread_pool` runs its workers on the mutex-based `job_queue`
+> (the default one, or one passed to the constructor). `adaptive_job_queue` is a standalone queue and is
+> not used by `thread_pool`. A pool built with a `policy_queue` adapter (`make_standard_queue_adapter()`,
+> `make_lockfree_queue_adapter()`) does not accept workers yet, so pool workers cannot run on a lock-free
+> queue. To use a lock-free queue directly, create an `adaptive_job_queue` with `policy::performance_first`.
 
 ### Advanced Features
 - **Hazard Pointers**: Safe memory reclamation for lock-free structures
@@ -235,18 +241,18 @@ Following Kent Beck's Simple Design principle, we now offer only 2 public queue 
 |--------|-------|---------------|
 | **Production Throughput** | 1.16M jobs/s | 10 workers, real workload |
 | **Typed Pool** | 1.24M jobs/s | 6 workers, 6.9% faster |
-| **Lock-free Queue** | 71 μs/op | 4x faster than mutex |
+| **Lock-free Queue** | 2.4–16.2M pairs/s | Non-blocking MPMC (`queue_contention_benchmark`, 1–16 threads) |
 | **Job Latency (P50)** | 77 ns | Sub-microsecond |
 | **Memory Baseline** | <1 MB | 8 workers |
 | **Scaling Efficiency** | 96% | Up to 8 workers |
 
 ### Queue Performance Comparison
 
-| Queue Type | Latency | Best For |
-|-----------|---------|----------|
-| Mutex Queue | 96 ns | Low contention (1-2 threads) |
-| Adaptive (auto) | 96-320 ns | Variable workload |
-| Lock-free | 320 ns | High contention (8+ threads), 37% faster |
+| Queue Type | Characteristics | Best For |
+|-----------|-----------------|----------|
+| Mutex Queue (`job_queue`) | Blocking wait, exact `size()`, highest raw throughput in `queue_contention_benchmark` (9.1–41.0M pairs/s, 1–16 threads) | Default for `thread_pool` and general workloads |
+| Adaptive (`adaptive_job_queue`) | Runtime mode switching (`mutex` / `lock_free`) | Workloads switching between exact-size and non-blocking modes |
+| Lock-free (`detail::lockfree_job_queue`) | Non-blocking progress (`lock_free = true`, per-thread hazard reclamation; 2.4–16.2M pairs/s, 1–16 threads) | Workloads requiring lock-free progress guarantees without mutex blocking |
 
 ### Worker Scaling
 
@@ -301,7 +307,7 @@ Optional Integration Projects (Separate Repos):
 ### Key Components
 
 - **thread_base**: Abstract thread class with lifecycle management
-- **thread_pool**: Multi-worker pool with adaptive queues
+- **thread_pool**: Multi-worker pool on a mutex-based `job_queue`
 - **typed_thread_pool**: Priority scheduling with type-aware routing
 - **adaptive_job_queue**: Auto-optimizing queue (recommended default)
 - **job_queue**: Mutex-based queue with blocking wait support

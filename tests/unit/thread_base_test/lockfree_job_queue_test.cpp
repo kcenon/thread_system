@@ -919,3 +919,156 @@ TEST_F(LockFreeJobQueueTest, WeakMemoryModelReclamationOrdering) {
     // If we reach here without crash or hang, memory reclamation is correct
     SUCCEED();
 }
+
+// Every job must be delivered exactly once while nodes cycle through the pool
+// (Issue #773). A corrupted free list shows up here as a job that runs twice
+// or never. This is a stress check, not a proof: the ABA interleaving in
+// node_pool::acquire() needs a preemption at one specific point, so a pass
+// does not show its absence, but a duplicate or a missing job is a real
+// defect.
+TEST_F(LockFreeJobQueueTest, EveryJobIsDeliveredExactlyOnceUnderNodeReuse) {
+    lockfree_job_queue queue;
+
+    constexpr int NUM_PRODUCERS = 4;
+    constexpr int NUM_CONSUMERS = 4;
+    constexpr int JOBS_PER_PRODUCER = 5000;
+    constexpr int TOTAL_JOBS = NUM_PRODUCERS * JOBS_PER_PRODUCER;
+
+    std::vector<std::atomic<int>> runs(TOTAL_JOBS);
+    std::atomic<int> consumed{0};
+    std::atomic<bool> gave_up{false};
+
+    std::vector<std::thread> threads;
+
+    for (int p = 0; p < NUM_PRODUCERS; ++p) {
+        threads.emplace_back([&, p]() {
+            for (int i = 0; i < JOBS_PER_PRODUCER; ++i) {
+                const int id = p * JOBS_PER_PRODUCER + i;
+                auto job = std::make_unique<callback_job>([&runs, id]() -> kcenon::common::VoidResult {
+                    runs[id].fetch_add(1, std::memory_order_relaxed);
+                    return kcenon::common::ok();
+                });
+                EXPECT_FALSE(queue.enqueue(std::move(job)).is_err());
+            }
+        });
+    }
+
+    // Consumers stop when every job has been taken, or at the deadline so a
+    // lost job fails the test instead of hanging it.
+    const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(60);
+    for (int c = 0; c < NUM_CONSUMERS; ++c) {
+        threads.emplace_back([&]() {
+            while (consumed.load(std::memory_order_acquire) < TOTAL_JOBS) {
+                auto result = queue.dequeue();
+                if (result.is_ok()) {
+                    EXPECT_FALSE(result.value()->do_work().is_err());
+                    consumed.fetch_add(1, std::memory_order_acq_rel);
+                } else if (std::chrono::steady_clock::now() > deadline) {
+                    gave_up.store(true, std::memory_order_release);
+                    return;
+                } else {
+                    std::this_thread::yield();
+                }
+            }
+        });
+    }
+
+    for (auto& t : threads) {
+        t.join();
+    }
+
+    EXPECT_FALSE(gave_up.load());
+    EXPECT_EQ(consumed.load(), TOTAL_JOBS);
+
+    int wrong = 0;
+    for (int id = 0; id < TOTAL_JOBS; ++id) {
+        if (runs[id].load(std::memory_order_relaxed) != 1) {
+            ++wrong;
+        }
+    }
+    EXPECT_EQ(wrong, 0) << "jobs that did not run exactly once";
+    EXPECT_TRUE(queue.empty());
+}
+
+// Issue #774: an enqueue that gives up must leave the job with the caller, as
+// job_queue::enqueue() does, instead of destroying it with the node. A retry
+// budget of 0 takes the same path as running out of retries under contention.
+TEST_F(LockFreeJobQueueTest, FailedEnqueueLeavesJobWithCaller) {
+    lockfree_job_queue queue;
+
+    auto alive = std::make_shared<int>(0);  // referenced by the job's callback
+    std::atomic<int> runs{0};
+    std::unique_ptr<job> pending = std::make_unique<callback_job>(
+        [alive, &runs]() -> kcenon::common::VoidResult {
+            runs.fetch_add(1, std::memory_order_relaxed);
+            return kcenon::common::ok();
+        });
+    const job* const original = pending.get();
+    ASSERT_EQ(alive.use_count(), 2);
+
+    auto failed = queue.enqueue(std::move(pending), 0);
+    ASSERT_TRUE(failed.is_err());
+    EXPECT_EQ(failed.error().code, static_cast<int>(error_code::queue_busy));
+
+    ASSERT_NE(pending, nullptr) << "the queue consumed the job although it failed";
+    EXPECT_EQ(pending.get(), original);
+    EXPECT_EQ(alive.use_count(), 2) << "the job was destroyed";
+    EXPECT_TRUE(queue.empty());
+    EXPECT_EQ(queue.size(), 0u);
+
+    // The caller can retry with the same job.
+    ASSERT_FALSE(queue.enqueue(std::move(pending)).is_err());
+    EXPECT_EQ(pending, nullptr);
+
+    auto result = queue.dequeue();
+    ASSERT_TRUE(result.is_ok());
+    EXPECT_EQ(result.value().get(), original);
+    EXPECT_FALSE(result.value()->do_work().is_err());
+    EXPECT_EQ(runs.load(), 1);
+    EXPECT_TRUE(queue.empty());
+}
+
+// The node of a failed enqueue is retired and later reused. More failures
+// than the hazard pointer collection threshold force that reuse; the queue
+// must still deliver exactly the jobs that were enqueued successfully.
+TEST_F(LockFreeJobQueueTest, RepeatedFailedEnqueuesKeepQueueUsable) {
+    lockfree_job_queue queue;
+
+    constexpr int ATTEMPTS = 600;
+    std::atomic<int> runs{0};
+    int accepted = 0;
+
+    for (int i = 0; i < ATTEMPTS; ++i) {
+        std::unique_ptr<job> pending = std::make_unique<callback_job>(
+            [&runs]() -> kcenon::common::VoidResult {
+                runs.fetch_add(1, std::memory_order_relaxed);
+                return kcenon::common::ok();
+            });
+
+        ASSERT_TRUE(queue.enqueue(std::move(pending), 0).is_err());
+        ASSERT_NE(pending, nullptr);
+
+        // Every third job is then enqueued for real; the others are dropped
+        // by the caller.
+        if (i % 3 == 0) {
+            ASSERT_FALSE(queue.enqueue(std::move(pending)).is_err());
+            ++accepted;
+        }
+    }
+
+    EXPECT_EQ(queue.size(), static_cast<std::size_t>(accepted));
+
+    int dequeued = 0;
+    while (true) {
+        auto result = queue.dequeue();
+        if (result.is_err()) {
+            break;
+        }
+        EXPECT_FALSE(result.value()->do_work().is_err());
+        ++dequeued;
+    }
+
+    EXPECT_EQ(dequeued, accepted);
+    EXPECT_EQ(runs.load(), accepted);
+    EXPECT_TRUE(queue.empty());
+}

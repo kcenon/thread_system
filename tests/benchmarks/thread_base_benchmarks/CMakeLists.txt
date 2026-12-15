@@ -42,6 +42,17 @@ set_target_properties(quick_mpmc_test PROPERTIES
     RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin
 )
 
+# Queue contention benchmark: job_queue, lockfree_job_queue and
+# adaptive_job_queue (both modes) at 1, 4, 8 and 16 threads
+add_executable(queue_contention_benchmark queue_contention_benchmark.cpp)
+target_link_libraries(queue_contention_benchmark PRIVATE
+    thread_base
+    benchmark::benchmark
+)
+set_target_properties(queue_contention_benchmark PROPERTIES
+    RUNTIME_OUTPUT_DIRECTORY ${CMAKE_BINARY_DIR}/bin
+)
+
 # Create a convenience target that builds all thread_base benchmarks
 add_custom_target(thread_base_benchmarks_target
     DEPENDS mpmc_performance_benchmark simple_mpmc_benchmark quick_mpmc_test

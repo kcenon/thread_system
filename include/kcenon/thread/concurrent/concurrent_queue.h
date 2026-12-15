@@ -214,7 +214,9 @@ public:
             }
 
             // Wait for notification or timeout
-            cv_.wait_until(lock, deadline);
+            cv_.wait_until(lock, deadline, [this] {
+                return shutdown_.load(std::memory_order_acquire) || !empty();
+            });
         }
 
         // Final attempt after shutdown
