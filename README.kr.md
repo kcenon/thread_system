@@ -8,11 +8,12 @@
 
 # Thread System
 
+**Status: active** | **최신 공개 릴리스:** [v1.0.0](https://github.com/kcenon/thread_system/releases/tag/v1.0.0)
+
 > **Language:** [English](README.md) | **한국어**
 
 동시성 프로그래밍의 민주화를 위해 설계된 현대적인 C++20 멀티스레딩 프레임워크입니다.
 
-최신 안정 릴리스: [v1.0.0](https://github.com/kcenon/thread_system/releases/tag/v1.0.0).
 릴리스 태그는 `vMAJOR.MINOR.PATCH` 형식을 사용하며, v1.0.0의 루트 패키지 매니페스트와 CMake 프로젝트 버전은 모두 `1.0.0`입니다.
 이전 릴리스의 버전 불일치와 소스 트리에 포함된 vcpkg 포트 버전은 [릴리스 메타데이터 참고 사항](docs/RELEASE_METADATA.md)에 정리되어 있습니다.
 
@@ -62,7 +63,7 @@ Thread System은 고성능 thread-safe 애플리케이션 구축을 위한 직�
 - **CMake 3.20+**
 - **[common_system](https://github.com/kcenon/common_system)**: 필수 의존성 (thread_system과 나란히 클론해야 함)
 
-> **⚠️ 하위 영향(Downstream Impact)**: thread_system에 의존하는 시스템(monitoring_system, database_system, network_system)은 이 컴파일러 요구사항을 상속합니다. 전체 생태계를 빌드할 때 컴파일러가 GCC 13+/Clang 17+를 충족하는지 확인하세요.
+> **⚠️ 하위 영향(Downstream Impact)**: thread_system에 의존하는 시스템(필수: monitoring_system, network_system, messaging_system, file_trans_system, pacs_system, pacs_bridge [통합 모드], dicom_viewer [전이]; 선택: logger_system, database_system)은 이 컴파일러 요구사항을 상속합니다. 전체 생태계를 빌드할 때 컴파일러가 GCC 13+/Clang 17+를 충족하는지 확인하세요.
 
 ### Installation
 
@@ -359,25 +360,68 @@ cmake --build build --target docs
 
 ### Ecosystem Dependency Map
 
+실선 화살표 = 필수 생태계 의존성; 점선 화살표 = 선택적 또는 통합 모드 의존성.
+
 ```mermaid
 graph TD
-    A[common_system] --> B[thread_system]
-    A --> C[container_system]
-    B --> D[logger_system]
-    B --> E[monitoring_system]
-    D --> F[database_system]
-    E --> F
-    F --> G[network_system]
-    G --> H[pacs_system]
+    common["Tier 0: common_system"]
+    thread["Tier 1: thread_system"]
+    container["Tier 1: container_system"]
+    logger["Tier 2: logger_system"]
+    monitoring["Tier 3: monitoring_system"]
+    database["Tier 3: database_system"]
+    network["Tier 4: network_system (Zero-Asio)"]
+    messaging["Tier 5: messaging_system (experimental)"]
+    file_trans["Tier 5: file_trans_system"]
+    pacs["Tier 5: pacs_system"]
+    bridge["Tier 6: pacs_bridge"]
+    viewer["Tier 6: dicom_viewer"]
 
-    style B fill:#f9f,stroke:#333,stroke-width:3px
+    thread --> common
+    container --> common
+    logger --> common
+    logger -.-> thread
+    monitoring --> common
+    monitoring --> thread
+    monitoring -.-> logger
+    monitoring -.-> network
+    database --> common
+    database -.-> thread
+    database -.-> container
+    database -.-> logger
+    database -.-> monitoring
+    network --> common
+    network --> thread
+    messaging --> common
+    messaging --> thread
+    messaging --> container
+    messaging -.-> network
+    messaging -.-> logger
+    messaging -.-> monitoring
+    messaging -.-> database
+    file_trans --> common
+    file_trans --> thread
+    file_trans --> container
+    file_trans --> network
+    file_trans -.-> logger
+    pacs --> common
+    pacs --> thread
+    pacs --> container
+    pacs --> logger
+    pacs --> network
+    pacs -.-> database
+    pacs -.-> monitoring
+    bridge -.-> pacs
+    bridge -.-> messaging
+    bridge -.-> network
+    viewer --> pacs
 ```
 
 > **생태계 참조(Ecosystem reference)**:
-> [common_system](https://github.com/kcenon/common_system) — Tier 0: IExecutor 인터페이스 및 Result&lt;T&gt; 패턴
-> [logger_system](https://github.com/kcenon/logger_system) — Tier 2: 비동기 로깅 (선택적 소비자)
-> [monitoring_system](https://github.com/kcenon/monitoring_system) — Tier 3: 메트릭 수집 (소비자)
-> [network_system](https://github.com/kcenon/network_system) — Tier 4: 전송 계층 (소비자)
+> - [common_system](https://github.com/kcenon/common_system) — Tier 0: `IExecutor` 인터페이스 및 `Result<T>` 패턴 (필수 의존성)
+> - 필수 소비자: [monitoring_system](https://github.com/kcenon/monitoring_system), [network_system](https://github.com/kcenon/network_system), [messaging_system](https://github.com/kcenon/messaging_system), [file_trans_system](https://github.com/kcenon/file_trans_system), [pacs_system](https://github.com/kcenon/pacs_system), [pacs_bridge](https://github.com/kcenon/pacs_bridge) (통합 모드), [dicom_viewer](https://github.com/kcenon/dicom_viewer) (전이)
+> - 선택적 소비자: [logger_system](https://github.com/kcenon/logger_system), [database_system](https://github.com/kcenon/database_system)
+> - 생태계 전체 문서: [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md) | [kcenon 생태계 개요](https://github.com/kcenon/common_system/blob/main/docs/ECOSYSTEM_OVERVIEW.md)
 
 ### Project Ecosystem
 
@@ -402,7 +446,7 @@ logger_system    monitoring_system
 - **성능 최적화(Performance-optimized)**: 각 시스템이 고유 도메인에 최적화
 - **통합 생태계(Unified ecosystem)**: 일관된 API 설계
 
-**🌐 [생태계 통합 가이드 →](docs/ECOSYSTEM.md)**
+**🌐 [생태계 통합 가이드 →](docs/ECOSYSTEM.md)** | **[kcenon 생태계 개요 →](https://github.com/kcenon/common_system/blob/main/docs/ECOSYSTEM_OVERVIEW.md)**
 
 ---
 
