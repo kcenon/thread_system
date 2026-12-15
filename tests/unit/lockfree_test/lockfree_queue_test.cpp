@@ -5,9 +5,8 @@ Copyright (c) 2024, 🍀☀🌕🌥 🌊
 All rights reserved.
 *****************************************************************************/
 
-#include <kcenon/thread/concurrent/concurrent_queue.h>
-
 #include <gtest/gtest.h>
+#include <kcenon/thread/concurrent/concurrent_queue.h>
 
 #include <atomic>
 #include <chrono>
@@ -160,10 +159,12 @@ struct publication_payload {
     std::string text;
 
     publication_payload(int producer_id, int sequence_id)
-        : producer(producer_id), sequence(sequence_id),
-          checksum((static_cast<std::uint64_t>(producer_id) << 32) ^ sequence_id),
-          text(std::to_string(producer_id) + ":" + std::to_string(sequence_id)
-               + std::string(128, 'x')) {}
+        : producer(producer_id)
+        , sequence(sequence_id)
+        , checksum((static_cast<std::uint64_t>(producer_id) << 32U) ^
+                   static_cast<std::uint64_t>(sequence_id))
+        , text(std::to_string(producer_id) + ":" + std::to_string(sequence_id) +
+               std::string(128, 'x')) {}
 };
 
 void expect_payload(const publication_payload& value, int producer, int sequence) {
@@ -186,7 +187,7 @@ TEST_F(ConcurrentQueueTest, PublishesPayloadAcrossEmptyTransitions) {
     received.reserve(count);
     int empty_transitions = 0;
 
-    std::thread consumer([&]() {
+    std::thread consumer([&] {
         while (!start.load(std::memory_order_acquire)) {
             std::this_thread::yield();
         }
@@ -205,7 +206,7 @@ TEST_F(ConcurrentQueueTest, PublishesPayloadAcrossEmptyTransitions) {
             }
         }
     });
-    std::thread producer([&]() {
+    std::thread producer([&] {
         while (!start.load(std::memory_order_acquire)) {
             std::this_thread::yield();
         }
@@ -227,7 +228,7 @@ TEST_F(ConcurrentQueueTest, PublishesPayloadAcrossEmptyTransitions) {
     ASSERT_EQ(received.size(), count);
     EXPECT_EQ(empty_transitions, count);
     for (int i = 0; i < count; ++i) {
-        expect_payload(received[i], 0, i);
+        expect_payload(received.at(i), 0, i);
     }
     EXPECT_EQ(queue.size(), 0);
     EXPECT_TRUE(queue.empty());
@@ -244,18 +245,19 @@ TEST_F(ConcurrentQueueTest, PublishesPayloadExactlyOnceWithMultipleProducersAndC
     std::atomic<int> consumed{0};
     std::vector<std::vector<publication_payload>> received(consumers);
     std::vector<std::thread> threads;
+    threads.reserve(producers + consumers);
 
     for (int c = 0; c < consumers; ++c) {
-        threads.emplace_back([&, c]() {
-            auto& values = received[c];
+        threads.emplace_back([&, c] {
+            auto& values = received.at(c);
             values.reserve(total);
             while (!start.load(std::memory_order_acquire)) {
                 std::this_thread::yield();
             }
             // A relaxed counter bounds the work without publishing producer
             // data. Do not gate dequeue on size(), empty(), or producer flags.
-            while (consumed.load(std::memory_order_relaxed) < total
-                   && std::chrono::steady_clock::now() < deadline) {
+            while (consumed.load(std::memory_order_relaxed) < total &&
+                   std::chrono::steady_clock::now() < deadline) {
                 if (auto value = queue.try_dequeue()) {
                     values.push_back(std::move(*value));
                     consumed.fetch_add(1, std::memory_order_relaxed);
@@ -266,7 +268,7 @@ TEST_F(ConcurrentQueueTest, PublishesPayloadExactlyOnceWithMultipleProducersAndC
         });
     }
     for (int p = 0; p < producers; ++p) {
-        threads.emplace_back([&, p]() {
+        threads.emplace_back([&, p] {
             while (!start.load(std::memory_order_acquire)) {
                 std::this_thread::yield();
             }
@@ -289,12 +291,12 @@ TEST_F(ConcurrentQueueTest, PublishesPayloadExactlyOnceWithMultipleProducersAndC
             ASSERT_LT(value.producer, producers);
             ASSERT_GE(value.sequence, 0);
             ASSERT_LT(value.sequence, per_producer);
-            ++seen[value.producer * per_producer + value.sequence];
+            ++seen.at((value.producer * per_producer) + value.sequence);
             expect_payload(value, value.producer, value.sequence);
         }
     }
     for (int id = 0; id < total; ++id) {
-        EXPECT_EQ(seen[id], 1) << "Payload ID " << id;
+        EXPECT_EQ(seen.at(id), 1) << "Payload ID " << id;
     }
     EXPECT_EQ(queue.size(), 0);
     EXPECT_TRUE(queue.empty());
