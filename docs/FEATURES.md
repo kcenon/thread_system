@@ -169,20 +169,21 @@ public:
 - Hazard pointer-based memory reclamation
 - CAS (Compare-And-Swap) operations
 - Node pooling for efficiency
-- **4x faster** than mutex-based queues (71 μs vs 291 μs)
+- Per-thread hazard record caching and retired lists (no global mutex on dequeue)
 
 **Best For**:
-- High-contention scenarios (8+ threads)
-- Maximum throughput requirements
-- Low-latency critical paths
-- Systems where lock overhead is significant
+- Scenarios requiring non-blocking progress guarantees (`lock_free = true`)
+- Avoiding mutex blocking and priority inversion across threads
+- Direct MPMC usage via `adaptive_job_queue` (`policy::performance_first`)
+- Note: For raw throughput on typical workloads, mutex-based `job_queue` still outperforms `detail::lockfree_job_queue` in `queue_contention_benchmark` (9.1–41.0M vs 2.4–16.2M pairs/s across 1–16 threads on Apple Silicon arm64)
 
-**Performance**:
-| Threads | Throughput | Latency |
-|---------|-----------|---------|
-| 1-2     | ~96 ns    | Low contention |
-| 4       | ~142 ns   | Medium load |
-| 8+      | ~320 ns   | High contention (still 37% faster) |
+**Contention Benchmark (`queue_contention_benchmark`, Apple Silicon arm64, Release)**:
+| Threads | `detail::lockfree_job_queue` | `job_queue` (mutex) |
+|---------|------------------------------|---------------------|
+| 1       | 15.6–16.2M pairs/s           | 40.5–41.0M pairs/s  |
+| 4       | 2.67–4.28M pairs/s           | 12.7–13.7M pairs/s  |
+| 8       | 2.44–2.79M pairs/s           | 9.7–10.3M pairs/s   |
+| 16      | 2.75–3.98M pairs/s           | 9.1–10.2M pairs/s   |
 
 ---
 
@@ -264,7 +265,7 @@ The thread_system provides two thread pool implementations optimized for differe
 
 ### Standard Thread Pool
 
-Multi-worker thread pool with adaptive queue support.
+Multi-worker thread pool on a mutex-based `job_queue`.
 
 ```cpp
 class thread_pool {
@@ -301,9 +302,9 @@ public:
    - Automatic worker lifecycle management
    - Worker statistics tracking
 
-2. **Adaptive Queue Architecture**
-   - Automatic optimization based on load
-   - Dual-mode support (mutex/lock-free)
+2. **Mutex-based Job Queue**
+   - FIFO `job_queue` with blocking wait and an optional size limit
+   - `adaptive_job_queue` is a standalone queue; the pool does not use it
    - Batch processing capabilities
 
 3. **Dual API Design**
@@ -1381,7 +1382,7 @@ The thread_system provides a comprehensive threading framework with:
 - **Optional integrations** for logging and monitoring
 
 Choose the right features for your use case:
-- **Simple tasks**: Standard thread pool with adaptive queue
+- **Simple tasks**: Standard thread pool
 - **Priority workloads**: Typed thread pool
 - **Bounded resources**: Bounded job queue
 - **Maximum performance**: Lock-free queue or adaptive mode

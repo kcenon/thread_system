@@ -16,8 +16,10 @@
 #include <kcenon/thread/lockfree/lockfree_job_queue.h>
 #include <kcenon/thread/interfaces/queue_capabilities_interface.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <memory>
 #include <mutex>
 #include <type_traits>
@@ -126,6 +128,10 @@ public:
      * @brief Enqueues a job into the current active queue
      * @param j Unique pointer to the job being added
      * @return common::VoidResult indicating success or error
+     *
+     * Ownership: on success the queue owns the job and @p j is null. On any
+     * error (stopped queue, null job, or error_code::queue_busy from the
+     * lock-free queue) the job is not consumed and @p j still owns it.
      */
     [[nodiscard]] auto enqueue(std::unique_ptr<job>&& j) -> common::VoidResult;
 
@@ -173,7 +179,9 @@ public:
     /**
      * @brief Returns the current number of jobs in the queue
      * @return Number of pending jobs
-     * @note Exact in mutex mode, approximate in lock-free mode
+     * @note Counts both wrapped queues. Exact in mutex mode once the switch
+     *       to that mode has returned: every job is then in the mutex queue.
+     *       Approximate in lock-free mode and while a mode switch is running.
      */
     [[nodiscard]] auto size() const -> std::size_t;
 
@@ -320,12 +328,28 @@ private:
     // Synchronization for mode switching
     mutable std::mutex migration_mutex_;
 
+    // Enqueues that have chosen a queue and not finished yet, per mode.
+    // enqueue() announces its queue here and then re-reads current_mode_;
+    // migrate_to_mode() switches current_mode_ and then waits for the old
+    // mode's count to reach zero. Both sides use seq_cst, so either the
+    // enqueue sees the new mode or the migration sees the enqueue. After the
+    // migration has drained the old queue, no enqueue can still land in it.
+    std::array<std::atomic<int>, 2> in_flight_enqueues_{};
+
+    [[nodiscard]] static constexpr auto mode_index(mode m) noexcept -> std::size_t {
+        return static_cast<std::size_t>(m);
+    }
+
     // Accuracy guard reference count
     std::atomic<int> accuracy_guard_count_{0};
 
-    // Statistics tracking
+    // Statistics tracking. The operation counters are atomic so that
+    // enqueue and dequeue take no lock for them; stats_mutex_ guards the
+    // mode switch figures in stats_ and mode_start_time_.
+    std::atomic<uint64_t> enqueue_count_{0};
+    std::atomic<uint64_t> dequeue_count_{0};
     mutable std::mutex stats_mutex_;
-    stats stats_;
+    stats stats_;  ///< enqueue_count and dequeue_count are not kept here
     std::chrono::steady_clock::time_point mode_start_time_;
 
     // Private methods
