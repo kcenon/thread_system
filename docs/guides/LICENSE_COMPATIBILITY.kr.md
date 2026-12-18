@@ -15,7 +15,7 @@ category: "PROJ"
 > **Language:** [English](LICENSE_COMPATIBILITY.md) | **한국어**
 
 ## 프로젝트 라이선스
-**thread-system**은 **BSD-3-Clause License** 하에 라이선스되며, 이는 허용적이고 대부분의 오픈 소스 라이선스와 호환됩니다.
+**thread-system**은 **Apache-2.0 WITH LLVM-exception** 하에 라이선스되며, 이는 허용적이고 대부분의 오픈 소스 라이선스와 호환됩니다.
 
 ## 의존성 라이선스 분석
 
@@ -42,16 +42,16 @@ category: "PROJ"
 
 ## 호환성 매트릭스
 
-### BSD-3-Clause License (우리 프로젝트)
-- **호환**: MIT, BSD, Apache 2.0, LGPL (동적 링킹)
-- **비호환**: GPL (정적 링킹), AGPL
-- **참고**: BSD-3-Clause는 가장 허용적인 라이선스 중 하나
+### Apache-2.0 WITH LLVM-exception (우리 프로젝트)
+- **호환**: MIT, BSD, Apache 2.0, GPLv2 (LLVM exception 적용), GPLv3, LGPL (동적 링킹)
+- **비호환**: 폐쇄형 바이너리 결합 시 강성 카피레프트(GPLv1, AGPL)
+- **참고**: Apache-2.0 WITH LLVM-exception은 명시적 특허 부여를 제공하며 컴파일된 오브젝트 형태 임베딩 시 Apache-2.0 제4조(a)/(b)/(d) 귀속 의무를 면제하여 정적 링킹 및 GPLv2 호환성을 지원
 
 ### 라이선스 의무 요약
 
 | License | Attribution Required | Share Alike | Patent Grant | Commercial Use |
 |---------|---------------------|-------------|--------------|----------------|
-| BSD-3-Clause (our project) | ✅ | ❌ | ❌ | ✅ |
+| Apache-2.0 WITH LLVM-exception (우리 프로젝트) | ✅ (오브젝트 임베딩 시 면제) | ❌ | ✅ | ✅ |
 | MIT (spdlog - 선택적) | ✅ | ❌ | ❌ | ✅ |
 | BSD-3-Clause (gtest) | ✅ | ❌ | ❌ | ✅ |
 | Apache-2.0 (benchmark) | ✅ | ❌ | ✅ | ✅ |
@@ -97,7 +97,7 @@ This software uses the following open source packages:
 
 ### 권장사항
 
-1. **현재 설정**: 모든 의존성이 BSD-3-Clause 라이선스와 호환됨
+1. **현재 설정**: 모든 의존성이 Apache-2.0 WITH LLVM-exception 라이선스와 호환됨
 2. **동적 링킹**: CMake 빌드 시점 검사로 libiconv 동적 링킹 검증
 3. **귀속**: LICENSE-THIRD-PARTY 파일에 포괄적인 라이선스 고지 포함
 4. **문서화**: 이 호환성 분석 유지

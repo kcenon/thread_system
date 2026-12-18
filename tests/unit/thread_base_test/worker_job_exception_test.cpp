@@ -1,4 +1,4 @@
-// BSD 3-Clause License
+// SPDX-License-Identifier: Apache-2.0 WITH LLVM-exception
 // See the LICENSE file in the project root for full license information.
 
 // Regression tests for Issue #771: a job that throws must be handled as a

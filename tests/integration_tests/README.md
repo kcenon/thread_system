@@ -323,4 +323,4 @@ When adding new integration tests:
 
 ## License
 
-BSD 3-Clause License - See [LICENSE](../LICENSE) for details.
+Apache-2.0 WITH LLVM-exception - See [LICENSE](../LICENSE) for details.

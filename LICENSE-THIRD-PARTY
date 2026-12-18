@@ -1,7 +1,7 @@
 # Third-Party License Compliance
 
 This file documents third-party dependencies and their license compatibility
-with the project's BSD-3-Clause license.
+with the project's Apache-2.0 WITH LLVM-exception license.
 
 ## simdutf
 
@@ -12,17 +12,17 @@ with the project's BSD-3-Clause license.
 | Usage              | SIMD-accelerated Unicode transcoding (UTF-8/16/32) |
 | Platforms          | All (Windows, Linux, macOS)                   |
 | Linking            | Static or dynamic                             |
-| BSD-3 Compatible   | Yes                                           |
+| Project Compatible   | Yes                                           |
 
 ### License Details
 
 simdutf is dual-licensed under MIT and Apache-2.0. Both licenses are
-permissive and fully compatible with BSD-3-Clause. No copyleft obligations
+permissive and fully compatible with Apache-2.0 WITH LLVM-exception. No copyleft obligations
 apply, and either static or dynamic linking is permitted.
 
 ## All Dependencies (License Summary)
 
-| Dependency        | License            | Type     | BSD-3 Compatible |
+| Dependency        | License            | Type     | Project Compatible |
 |-------------------|--------------------|----------|------------------|
 | simdutf           | MIT/Apache-2.0     | Required | Yes              |
 | GTest/GMock       | BSD-3-Clause       | Testing  | Yes              |
