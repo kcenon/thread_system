@@ -15,7 +15,7 @@ category: "PROJ"
 > **Language:** **English** | [한국어](LICENSE_COMPATIBILITY.kr.md)
 
 ## Project License
-**thread-system** is licensed under the **BSD-3-Clause License**, which is permissive and compatible with most open source licenses.
+**thread-system** is licensed under the **Apache-2.0 WITH LLVM-exception** license, which is permissive and compatible with most open source licenses.
 
 ## Dependency License Analysis
 
@@ -42,16 +42,16 @@ category: "PROJ"
 
 ## Compatibility Matrix
 
-### BSD-3-Clause License (Our Project)
-- **Compatible with**: MIT, BSD, Apache 2.0, LGPL (dynamic linking)
-- **Incompatible with**: GPL (static linking), AGPL
-- **Notes**: BSD-3-Clause is one of the most permissive licenses
+### Apache-2.0 WITH LLVM-exception (Our Project)
+- **Compatible with**: MIT, BSD, Apache 2.0, GPLv2 (via LLVM exception), GPLv3, LGPL (dynamic linking)
+- **Incompatible with**: Strong copyleft for closed binaries (GPLv1, AGPL)
+- **Notes**: Apache-2.0 WITH LLVM-exception provides an explicit patent grant and waives Apache-2.0 binary attribution/NOTICE requirements for compiled embedded object forms, supporting static linking and GPLv2 compatibility
 
 ### License Obligations Summary
 
 | License | Attribution Required | Share Alike | Patent Grant | Commercial Use |
 |---------|---------------------|-------------|--------------|----------------|
-| BSD-3-Clause (our project) | ✅ | ❌ | ❌ | ✅ |
+| Apache-2.0 WITH LLVM-exception (our project) | ✅ (waived for embedded object form) | ❌ | ✅ | ✅ |
 | MIT (spdlog - optional) | ✅ | ❌ | ❌ | ✅ |
 | BSD-3-Clause (gtest) | ✅ | ❌ | ❌ | ✅ |
 | Apache-2.0 (benchmark) | ✅ | ❌ | ✅ | ✅ |
@@ -97,7 +97,7 @@ This software uses the following open source packages:
 
 ### Recommendations
 
-1. **Current Setup**: All dependencies are compatible with BSD-3-Clause license
+1. **Current Setup**: All dependencies are compatible with Apache-2.0 WITH LLVM-exception
 2. **Dynamic Linking**: CMake build-time check verifies libiconv is dynamically linked
 3. **Attribution**: See LICENSE-THIRD-PARTY for comprehensive license notices
 4. **Documentation**: Maintain this compatibility analysis
