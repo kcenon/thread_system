@@ -170,4 +170,4 @@ For the full CI verification gate matrix (sanitizer, stress, integration, and re
 
 ## License
 
-By contributing, you agree that your contributions will be licensed under the BSD 3-Clause License.
+By contributing, you agree that your contributions will be licensed under the Apache-2.0 WITH LLVM-exception license.
