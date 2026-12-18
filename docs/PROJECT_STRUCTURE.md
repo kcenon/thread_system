@@ -53,7 +53,7 @@ thread_system/
 ├── 📁 scripts/                     # Build and utility scripts
 ├── 📄 CMakeLists.txt               # Root build configuration
 ├── 📄 vcpkg.json                   # Dependency manifest
-├── 📄 LICENSE                      # BSD 3-Clause License
+├── 📄 LICENSE                      # Apache-2.0 WITH LLVM-exception
 ├── 📄 README.md                    # Project overview
 └── 📄 README.kr.md                 # Korean documentation
 ```

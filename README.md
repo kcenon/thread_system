@@ -658,7 +658,7 @@ We welcome contributions! Please see our [Contributing Guide](docs/contributing/
 
 ## License
 
-This project is licensed under the BSD 3-Clause License - see the [LICENSE](LICENSE) file for details.
+This project is licensed under the Apache-2.0 WITH LLVM-exception license - see the [LICENSE](LICENSE) file for details.
 
 ---
 
