@@ -809,6 +809,11 @@ namespace kcenon::thread
 		 */
 		[[nodiscard]] auto remove_workers_internal(std::size_t count, std::size_t min_workers = 1)
 		    -> common::VoidResult;
+
+		/**
+		 * @brief Propagate current worker count to all registered workers (requires workers_mutex_).
+		 */
+		auto sync_worker_counts_locked() noexcept -> void;
 	};
 } // namespace kcenon::thread
 

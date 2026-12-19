@@ -217,10 +217,21 @@ namespace kcenon::thread
 		 *        allocating when empty or when the buffer already has capacity.
 		 * @param out Destination vector (caller manages capacity; cleared before appending or appended to)
 		 * @param max_count Maximum number of jobs to extract
+		 * @param worker_count Active worker count used to scale batch size and avoid hoarding
 		 * @return Number of jobs extracted into @p out
 		 */
-		auto dequeue_batch_into(std::vector<std::unique_ptr<job>>& out, std::size_t max_count)
-			-> std::size_t;
+		auto dequeue_batch_into(std::vector<std::unique_ptr<job>>& out,
+		                        std::size_t max_count,
+		                        std::size_t worker_count = 1) -> std::size_t;
+
+		/**
+		 * @brief Fast relaxed check for whether pending jobs exist in the queue.
+		 * @return @c true if @c atomic_size_ is non-zero (best-effort spin hint).
+		 */
+		[[nodiscard]] auto has_pending_work_relaxed() const noexcept -> bool
+		{
+			return atomic_size_.load(std::memory_order_relaxed) != 0;
+		}
 
 		/**
 		 * @brief Attempts to claim a bounded active-spinner slot for this queue.
@@ -379,6 +390,17 @@ namespace kcenon::thread
 		 * @return Empty result on success, error if stopped or the job is null
 		 */
 		auto enqueue_ignoring_limit(std::unique_ptr<job>&& value) -> common::VoidResult;
+
+		/**
+		 * @brief Notifies waiting consumers outside the queue mutex using Dekker ordering.
+		 */
+		auto notify_after_enqueue(bool has_waiters, std::size_t qsize) noexcept -> void;
+
+		/**
+		 * @brief Notifies proportional waiting consumers after batch enqueue outside the mutex.
+		 */
+		auto notify_batch_after_enqueue(std::size_t waiters_to_notify,
+		                                std::size_t total_qsize) noexcept -> void;
 
 		/**
 		 * @brief If @c true, threads waiting for new jobs are notified when a new job

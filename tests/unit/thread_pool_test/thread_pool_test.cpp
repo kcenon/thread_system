@@ -16,6 +16,7 @@
 #include <atomic>
 #include <chrono>
 #include <condition_variable>
+#include <latch>
 #include <mutex>
 #include <string>
 #include <string_view>
@@ -834,6 +835,55 @@ TEST(thread_pool_test, NoLostWakeupWithBoundedSpinner)
             lock, std::chrono::seconds(5),
             [&]() { return completed.load(std::memory_order_acquire) >= expected; });
         EXPECT_TRUE(finished) << "Completed " << completed.load() << " of " << expected;
+    }
+
+    EXPECT_TRUE(pool->stop().is_ok());
+}
+
+// Regression test for Issue #813: a small batch of N jobs submitted to an N-worker
+// pool must be distributed across all N workers in parallel without batch hoarding.
+TEST(thread_pool_test, SmallBatchExecutesInParallelNotSerialized)
+{
+    constexpr std::size_t kWorkers = 4;
+    auto pool = std::make_shared<thread_pool>("parallel_batch_test");
+    std::vector<std::unique_ptr<thread_worker>> workers;
+    workers.reserve(kWorkers);
+    for (std::size_t i = 0; i < kWorkers; ++i)
+    {
+        workers.push_back(std::make_unique<thread_worker>());
+    }
+    ASSERT_TRUE(pool->enqueue_batch(std::move(workers)).is_ok());
+    ASSERT_TRUE(pool->start().is_ok());
+
+    for (int round = 0; round < 5; ++round)
+    {
+        std::latch sync_point(static_cast<std::ptrdiff_t>(kWorkers));
+        std::atomic<std::size_t> finished{0};
+        std::mutex done_mutex;
+        std::condition_variable done_cv;
+
+        std::vector<std::unique_ptr<job>> batch;
+        batch.reserve(kWorkers);
+        for (std::size_t i = 0; i < kWorkers; ++i)
+        {
+            batch.push_back(std::make_unique<callback_job>([&]() -> common::VoidResult {
+                // Deadlocks immediately if any worker hoards >1 job from this 4-job batch
+                sync_point.arrive_and_wait();
+                if (finished.fetch_add(1, std::memory_order_acq_rel) + 1 == kWorkers)
+                {
+                    std::lock_guard<std::mutex> lock(done_mutex);
+                    done_cv.notify_one();
+                }
+                return common::ok();
+            }));
+        }
+        ASSERT_TRUE(pool->enqueue_batch(std::move(batch)).is_ok());
+
+        std::unique_lock<std::mutex> lock(done_mutex);
+        const bool all_done = done_cv.wait_for(
+            lock, std::chrono::seconds(2),
+            [&]() { return finished.load(std::memory_order_acquire) >= kWorkers; });
+        EXPECT_TRUE(all_done) << "Round " << round << " stalled (batch hoarding detected)";
     }
 
     EXPECT_TRUE(pool->stop().is_ok());
