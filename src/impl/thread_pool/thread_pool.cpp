@@ -791,30 +791,41 @@ auto thread_pool::get_active_worker_count() const -> std::size_t {
 // Diagnostics
 // ============================================================================
 
-void thread_pool::init_diagnostics() const {
+auto thread_pool::ensure_diagnostics() const -> diagnostics::thread_pool_diagnostics* {
+    if (auto* diag = diagnostics_ptr_.load(std::memory_order_acquire)) {
+        return diag;
+    }
+
+    std::scoped_lock<std::mutex> init_lock(diagnostics_init_mutex_);
+    if (auto* diag = diagnostics_ptr_.load(std::memory_order_relaxed)) {
+        return diag;
+    }
+
     diagnostics_ = std::make_unique<diagnostics::thread_pool_diagnostics>(
         const_cast<thread_pool&>(*this));
     auto* diag = diagnostics_.get();
-    diagnostics_ptr_.store(diag, std::memory_order_release);
 
     const auto sample_rate = diag->get_config().event_sample_rate;
-    std::scoped_lock<std::mutex> lock(workers_mutex_);
-    for (const auto& worker : workers_) {
-        if (worker) {
-            worker->set_diagnostics(diag);
-            worker->set_diagnostics_sample_rate(sample_rate);
+    {
+        std::scoped_lock<std::mutex> lock(workers_mutex_);
+        for (const auto& worker : workers_) {
+            if (worker) {
+                worker->set_diagnostics(diag);
+                worker->set_diagnostics_sample_rate(sample_rate);
+            }
         }
     }
+
+    diagnostics_ptr_.store(diag, std::memory_order_release);
+    return diag;
 }
 
 auto thread_pool::diagnostics() -> diagnostics::thread_pool_diagnostics& {
-    std::call_once(diagnostics_init_flag_, [this]() { init_diagnostics(); });
-    return *diagnostics_;
+    return *ensure_diagnostics();
 }
 
 auto thread_pool::diagnostics() const -> const diagnostics::thread_pool_diagnostics& {
-    std::call_once(diagnostics_init_flag_, [this]() { init_diagnostics(); });
-    return *diagnostics_;
+    return *ensure_diagnostics();
 }
 
 auto thread_pool::collect_worker_diagnostics() const

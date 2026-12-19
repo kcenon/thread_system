@@ -1106,3 +1106,34 @@ TEST(thread_pool_test, ConcurrentJobInfoInspectionUnderLoadIsRaceFree)
     inspector.join();
     EXPECT_TRUE(pool->stop().is_ok());
 }
+
+TEST(thread_pool_test, ConcurrentLazyDiagnosticsInitIsRaceFree)
+{
+    auto pool = std::make_shared<thread_pool>("concurrent_diag_init_test");
+    for (int i = 0; i < 4; ++i)
+    {
+        ASSERT_TRUE(pool->enqueue(std::make_unique<thread_worker>()).is_ok());
+    }
+    ASSERT_TRUE(pool->start().is_ok());
+
+    constexpr int kThreads = 8;
+    std::latch start_gate(kThreads);
+    std::vector<std::thread> threads;
+    threads.reserve(kThreads);
+    for (int i = 0; i < kThreads; ++i)
+    {
+        threads.emplace_back([&]() {
+            start_gate.arrive_and_wait();
+            for (int iter = 0; iter < 50; ++iter)
+            {
+                EXPECT_TRUE(pool->diagnostics().is_healthy());
+            }
+        });
+    }
+    for (auto& t : threads)
+    {
+        t.join();
+    }
+
+    EXPECT_TRUE(pool->stop().is_ok());
+}
