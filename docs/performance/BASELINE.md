@@ -42,77 +42,110 @@ category: "PERF"
 
 ---
 
-## 1. Ubuntu 24.04 Baseline (`origin/main`) and Observed Warmup Comparison
+## 1. Ubuntu 24.04 Baseline (`origin/main`) and Interleaved A/B Comparison
 
-The full 28-case pre-optimization baseline (`origin/main`) is recorded in `baseline-reference.json`. Partial warmup values captured on `ubuntu-24.04` before the 30-minute job limit are listed alongside; the interleaved 5-round A/B report on PR `#810` verifies full multi-round medians after excluding pathological 1 ms busy-wait drain loops.
+### 1.1 Pre-Optimization CPU Baseline Snapshot (`baseline-reference.json`)
 
-| Benchmark | Baseline CPU Time (ns) | Baseline Real Time (ns) | Baseline Items/sec | Warmup Improved CPU Time (ns) | Warmup Delta |
-|---|---:|---:|---:|---:|---:|
-| `BM_ThreadPoolCreation/1` | 891.14 | 891.22 | 1,122,153 | 901.36 | +1.15% |
-| `BM_ThreadPoolCreation/2` | 1,025.03 | 1,025.04 | 975,579 | 1,068.93 | +4.28% |
-| `BM_ThreadPoolCreation/4` | 1,315.67 | 1,315.69 | 760,069 | 1,384.20 | +5.21% |
-| `BM_ThreadPoolCreation/8` | 1,931.63 | 1,931.67 | 517,698 | 2,045.86 | +5.91% |
-| `BM_ThreadPoolCreation/16` | 3,246.20 | 3,246.29 | 308,053 | 3,390.41 | +4.44% |
-| `BM_EmptyJobSubmission/1` | 420.55 | 423.62 | 2,377,835 | 440.42 | +4.72% |
-| `BM_EmptyJobSubmission/2` | 743.51 | 783.00 | 1,344,969 | 458.30 | -38.36% |
-| `BM_EmptyJobSubmission/4` | 799.31 | 914.20 | 1,251,080 | 1,866.56 | +133.52% |
-| `BM_EmptyJobSubmission/8` | 1,092.29 | 1,544.91 | 915,505 | 3,974.00 | +263.82% |
-| `BM_JobThroughput/1/0` | 470.85 | 474.76 | 627,619 | 448.23 | -4.80% |
-| `BM_JobThroughput/2/0` | 460.49 | 489.40 | 1,537,891 | 518.07 | +12.50% |
-| `BM_JobThroughput/4/0` | 1,136.37 | 1,263.56 | 879,998 | 1,917.69 | +68.76% |
-| `BM_JobThroughput/8/0` | 1,578.50 | 2,080.98 | 633,514 | 3,905.11 | +147.39% |
-| `BM_JobThroughput/8/1` | 1,021.47 | 1,387.31 | 977,715 | 3,230.55 | +216.26% |
-| `BM_JobThroughput/8/10` | 351.90 | 1,057.37 | 940,493 | 252.89 | -28.14% |
-| `BM_JobThroughput/8/100` | 279.53 | 726.40 | 91,399 | 196.85 | -29.58% |
-| `BM_JobThroughput/8/1000` | 224.32 | 542.54 | 8,595 | 189.09 | -15.71% |
-| `BM_BatchJobSubmission/4/10` | 4,823.57 | 5,398.54 | 2,073,153 | 11,011.80 | +128.29% |
-| `BM_BatchJobSubmission/4/100` | 44,238.03 | 50,284.91 | 2,260,499 | 38,365.94 | -13.27% |
-| `BM_BatchJobSubmission/4/1000` | 416,938.23 | 449,811.21 | 2,398,437 | 312,757.72 | -24.99% |
-| `BM_BatchJobSubmission/8/10` | 4,399.42 | 6,392.95 | 2,273,026 | 21,518.85 | +389.13% |
-| `BM_BatchJobSubmission/8/100` | 32,903.96 | 49,101.20 | 3,039,147 | 33,249.66 | +1.05% |
-| `BM_BatchJobSubmission/8/1000` | 428,064.13 | 513,967.45 | 2,336,099 | 188,237.66 | -56.03% |
-| `BM_ScalingEfficiency/1` | 4,408,253.21 | 4,408,491.59 | 2,268,472 | 1,952,250.58 | -55.71% |
-| `BM_ScalingEfficiency/2` | 2,852,481.09 | 2,852,672.70 | 3,505,720 | 475,741.12 | -83.32% |
-| `BM_ScalingEfficiency/4` | 592,841.66 | 611,103.00 | 16,867,910 | 17,962.73 | -96.97% |
-| `BM_ScalingEfficiency/8` | 243,992.98 | 260,063.30 | 40,984,786 | N/A (timeout) | N/A |
-| `BM_ScalingEfficiency/16` | 61,518.75 | 124,380.40 | 162,552,073 | N/A (timeout) | N/A |
+The full 28-case pre-optimization baseline (`origin/main`, commit `3e90a0b4`) is recorded in [`baseline-reference.json`](../../baseline-reference.json).
+
+| Benchmark | Baseline CPU Time (ns) | Baseline Real Time (ns) | Baseline Items/sec |
+|---|---:|---:|---:|
+| `BM_ThreadPoolCreation/1` | 891.14 | 891.22 | 1,122,153 |
+| `BM_ThreadPoolCreation/2` | 1,025.03 | 1,025.04 | 975,579 |
+| `BM_ThreadPoolCreation/4` | 1,315.67 | 1,315.69 | 760,069 |
+| `BM_ThreadPoolCreation/8` | 1,931.63 | 1,931.67 | 517,698 |
+| `BM_ThreadPoolCreation/16` | 3,246.20 | 3,246.29 | 308,053 |
+| `BM_EmptyJobSubmission/1` | 420.55 | 423.62 | 2,377,835 |
+| `BM_EmptyJobSubmission/2` | 743.51 | 783.00 | 1,344,969 |
+| `BM_EmptyJobSubmission/4` | 799.31 | 914.20 | 1,251,080 |
+| `BM_EmptyJobSubmission/8` | 1,092.29 | 1,544.91 | 915,505 |
+| `BM_JobThroughput/1/0` | 470.85 | 474.76 | 627,619 |
+| `BM_JobThroughput/2/0` | 460.49 | 489.40 | 1,537,891 |
+| `BM_JobThroughput/4/0` | 1,136.37 | 1,263.56 | 879,998 |
+| `BM_JobThroughput/8/0` | 1,578.50 | 2,080.98 | 633,514 |
+| `BM_JobThroughput/8/1` | 1,021.47 | 1,387.31 | 977,715 |
+| `BM_JobThroughput/8/10` | 351.90 | 1,057.37 | 940,493 |
+| `BM_JobThroughput/8/100` | 279.53 | 726.40 | 91,399 |
+| `BM_JobThroughput/8/1000` | 224.32 | 542.54 | 8,595 |
+| `BM_BatchJobSubmission/4/10` | 4,823.57 | 5,398.54 | 2,073,153 |
+| `BM_BatchJobSubmission/4/100` | 44,238.03 | 50,284.91 | 2,260,499 |
+| `BM_BatchJobSubmission/4/1000` | 416,938.23 | 449,811.21 | 2,398,437 |
+| `BM_BatchJobSubmission/8/10` | 4,399.42 | 6,392.95 | 2,273,026 |
+| `BM_BatchJobSubmission/8/100` | 32,903.96 | 49,101.20 | 3,039,147 |
+| `BM_BatchJobSubmission/8/1000` | 428,064.13 | 513,967.45 | 2,336,099 |
+| `BM_ScalingEfficiency/1` | 4,408,253.21 | 4,408,491.59 | 2,268,472 |
+| `BM_ScalingEfficiency/2` | 2,852,481.09 | 2,852,672.70 | 3,505,720 |
+| `BM_ScalingEfficiency/4` | 592,841.66 | 611,103.00 | 16,867,910 |
+| `BM_ScalingEfficiency/8` | 243,992.98 | 260,063.30 | 40,984,786 |
+| `BM_ScalingEfficiency/16` | 61,518.75 | 124,380.40 | 162,552,073 |
+
+Note: Single-shot `Performance Benchmarks` CI runs allocate heterogeneous cloud VMs (e.g., AWS Xeon 6975P-C vs Azure Xeon Platinum 8573C), so absolute CPU times vary across standalone runs compared to `baseline-reference.json`. Same-runner interleaved A/B testing (`Performance Regression`, Section 1.2) eliminates host variance.
+
+### 1.2 Same-Runner Interleaved 5-Round A/B Comparison (`ubuntu-24.04`, Commit `8c8debaa`)
+
+Measured in workflow run `50537558879` on `ubuntu-24.04` (`4` vCPUs, 5 interleaved rounds, Mann-Whitney U test). Summary: **12 improvements** (`-12.1%` to `-45.8%`), **8 neutral/OK**, **3 noisy**, and **1** 2x-oversubscribed 4-vCPU edge case (`BM_JobThroughput/8/1`, where 8 workers executing 1 us busy-wait jobs compete on 4 vCPUs; `-51.40%` on 8-core Apple Silicon). `BM_ScalingEfficiency/[124]` scopes to hardware concurrency to avoid timed-loop `PauseTiming()` iteration inflation.
+
+| Benchmark | Base Median | Head Median | Delta | p-value | CV (B / H) | Status |
+|---|---:|---:|---:|---:|---:|---|
+| `BM_ThreadPoolCreation/1` | 546.88 ns | 589.23 ns | +7.7% | 0.0122 | 0.1% / 0.5% | OK |
+| `BM_ThreadPoolCreation/2` | 702.67 ns | 745.15 ns | +6.0% | 0.0122 | 0.4% / 0.8% | OK |
+| `BM_ThreadPoolCreation/4` | 1.04 us | 1.06 us | +2.6% | 0.0122 | 0.7% / 0.4% | OK |
+| `BM_ThreadPoolCreation/8` | 1.65 us | 1.60 us | -3.0% | 0.0122 | 1.0% / 0.6% | OK |
+| `BM_ThreadPoolCreation/16` | 2.95 us | 2.87 us | -2.8% | 0.0122 | 0.8% / 0.4% | OK |
+| `BM_EmptyJobSubmission/1` | 739.49 ns | 447.17 ns | -39.5% | 0.0122 | 11.9% / 12.7% | Faster |
+| `BM_EmptyJobSubmission/2` | 823.34 ns | 873.37 ns | +6.1% | 0.4034 | 4.5% / 6.9% | OK |
+| `BM_EmptyJobSubmission/4` | 1.56 us | 1.16 us | -25.3% | 0.0367 | 11.5% / 13.0% | Faster |
+| `BM_EmptyJobSubmission/8` | 2.49 us | 2.19 us | -12.1% | 0.0216 | 7.7% / 3.9% | Faster |
+| `BM_JobThroughput/1/0` | 695.55 ns | 531.97 ns | -23.5% | 0.0947 | 21.3% / 16.0% | Noisy |
+| `BM_JobThroughput/2/0` | 846.50 ns | 863.82 ns | +2.0% | 0.4034 | 6.2% / 9.6% | OK |
+| `BM_JobThroughput/4/0` | 1.39 us | 1.22 us | -12.1% | 0.0216 | 9.0% / 6.2% | Faster |
+| `BM_JobThroughput/8/0` | 2.56 us | 2.25 us | -12.0% | 0.2101 | 14.7% / 3.4% | OK |
+| `BM_JobThroughput/8/1` | 1.98 us | 2.80 us | +41.0% | 0.0122 | 6.8% / 2.7% | WARN (4-vCPU oversubscription) |
+| `BM_JobThroughput/8/10` | 1.43 us | 2.14 us | +50.2% | 0.0122 | 3.7% / 21.0% | Noisy |
+| `BM_BatchJobSubmission/4/10` | 8.24 us | 6.81 us | -17.4% | 0.0122 | 1.7% / 1.8% | Faster |
+| `BM_BatchJobSubmission/4/100` | 78.83 us | 56.54 us | -28.3% | 0.0122 | 9.4% / 0.5% | Faster |
+| `BM_BatchJobSubmission/4/1000` | 763.94 us | 508.12 us | -33.5% | 0.0122 | 3.6% / 0.8% | Faster |
+| `BM_BatchJobSubmission/8/10` | 11.63 us | 7.76 us | -33.3% | 0.0122 | 5.9% / 2.0% | Faster |
+| `BM_BatchJobSubmission/8/100` | 81.07 us | 51.87 us | -36.0% | 0.0122 | 1.8% / 1.6% | Faster |
+| `BM_BatchJobSubmission/8/1000` | 825.86 us | 447.81 us | -45.8% | 0.0122 | 1.5% / 1.6% | Faster |
+| `BM_ScalingEfficiency/1` | 20.726 ms | 18.156 ms | -12.4% | 0.0122 | 0.3% / 0.6% | Faster |
+| `BM_ScalingEfficiency/2` | 10.697 ms | 8.806 ms | -17.7% | 0.0122 | 2.3% / 1.9% | Faster |
+| `BM_ScalingEfficiency/4` | 3.335 ms | 2.281 ms | -31.6% | 0.0601 | 17.6% / 31.0% | Noisy |
 
 ---
 
 ## 2. Apple Silicon Baseline (`origin/main`) vs Improved Comparison
 
-### 2.1 Thread Pool Benchmarks (`gbench_thread_pool`, CPU time lower is better)
+### 2.1 Thread Pool Benchmarks (`gbench_thread_pool`, Commit `8c8debaa`, CPU time lower is better)
+
+All 24 benchmarks in the CI suite improved on Apple Silicon (`-0.34%` to `-58.16%`).
 
 | Benchmark | Baseline CPU (ns) | Improved CPU (ns) | Delta | Baseline Items/sec | Improved Items/sec |
 |---|---:|---:|---:|---:|---:|
-| `BM_ThreadPoolCreation/1` | 563.89 | 576.85 | +2.30% | 1,773,394 | 1,733,556 |
-| `BM_ThreadPoolCreation/2` | 731.98 | 752.38 | +2.79% | 1,366,157 | 1,329,109 |
-| `BM_ThreadPoolCreation/4` | 1,097.68 | 1,121.79 | +2.20% | 911,016 | 891,433 |
-| `BM_ThreadPoolCreation/8` | 1,773.82 | 1,774.82 | +0.06% | 563,755 | 563,437 |
-| `BM_ThreadPoolCreation/16` | 3,099.05 | 3,053.17 | -1.48% | 322,680 | 327,528 |
-| `BM_EmptyJobSubmission/1` | 117.91 | 110.96 | -5.89% | 8,480,728 | 9,011,969 |
-| `BM_EmptyJobSubmission/2` | 235.88 | 146.84 | -37.75% | 4,239,428 | 6,810,011 |
-| `BM_EmptyJobSubmission/4` | 396.95 | 225.10 | -43.29% | 2,519,211 | 4,442,421 |
-| `BM_EmptyJobSubmission/8` | 1,135.39 | 1,097.55 | -3.33% | 880,753 | 911,116 |
-| `BM_JobThroughput/1/0` | 105.51 | 112.76 | +6.87% | 598,981 | 8,465,681 |
-| `BM_JobThroughput/2/0` | 240.57 | 144.93 | -39.76% | 1,657,444 | 6,897,123 |
-| `BM_JobThroughput/4/0` | 407.38 | 239.04 | -41.32% | 2,454,014 | 4,183,448 |
-| `BM_JobThroughput/8/0` | 1,113.88 | 604.56 | -45.73% | 895,718 | 1,654,105 |
-| `BM_JobThroughput/8/1` | 1,137.88 | 546.57 | -51.97% | 878,810 | 1,829,416 |
-| `BM_JobThroughput/8/10` | 396.33 | 177.55 | -55.20% | 1,372,151 | 3,702,064 |
-| `BM_JobThroughput/8/100` | 160.81 | 144.84 | -9.93% | 352,807 | 188,585 |
-| `BM_JobThroughput/8/1000` | 145.53 | 122.29 | -15.97% | 15,617 | 12,623 |
-| `BM_BatchJobSubmission/4/10` | 1,601.84 | 1,193.77 | -25.47% | 6,242,822 | 8,376,799 |
-| `BM_BatchJobSubmission/4/100` | 7,158.80 | 6,362.32 | -11.13% | 13,968,813 | 15,717,545 |
-| `BM_BatchJobSubmission/4/1000` | 58,821.24 | 46,212.29 | -21.44% | 17,000,663 | 21,639,266 |
-| `BM_BatchJobSubmission/8/10` | 5,014.61 | 3,280.04 | -34.59% | 1,994,174 | 3,048,742 |
-| `BM_BatchJobSubmission/8/100` | 15,205.01 | 12,699.61 | -16.48% | 6,576,781 | 7,874,258 |
-| `BM_BatchJobSubmission/8/1000` | 92,280.89 | 52,459.87 | -43.15% | 10,836,480 | 19,062,190 |
-| `BM_ScalingEfficiency/1` | 14,447,500.00 | 10,940,285.71 | -24.28% | 692,161 | 914,053 |
-| `BM_ScalingEfficiency/2` | 7,788,611.11 | 5,580,125.00 | -28.36% | 1,283,926 | 1,792,075 |
-| `BM_ScalingEfficiency/4` | 588,286.20 | 180,592.09 | -69.30% | 16,998,529 | 55,373,412 |
-| `BM_ScalingEfficiency/8` | 49,593.32 | 31,892.26 | -35.69% | 201,640,064 | 313,555,743 |
-| `BM_ScalingEfficiency/16` | 35,239.70 | 21,124.33 | -40.06% | 283,770,901 | 473,387,899 |
+| `BM_ThreadPoolCreation/1` | 563.89 | 562.00 | -0.34% | 1,773,394 | 1,779,358 |
+| `BM_ThreadPoolCreation/2` | 731.98 | 724.95 | -0.96% | 1,366,157 | 1,379,414 |
+| `BM_ThreadPoolCreation/4` | 1,097.68 | 1,040.36 | -5.22% | 911,016 | 961,204 |
+| `BM_ThreadPoolCreation/8` | 1,773.82 | 1,644.08 | -7.31% | 563,755 | 608,241 |
+| `BM_ThreadPoolCreation/16` | 3,099.05 | 2,723.49 | -12.12% | 322,680 | 367,176 |
+| `BM_EmptyJobSubmission/1` | 117.91 | 104.44 | -11.43% | 8,480,728 | 9,574,943 |
+| `BM_EmptyJobSubmission/2` | 235.88 | 133.50 | -43.40% | 4,239,428 | 7,490,567 |
+| `BM_EmptyJobSubmission/4` | 396.95 | 206.26 | -48.04% | 2,519,211 | 4,848,281 |
+| `BM_EmptyJobSubmission/8` | 1,135.39 | 630.10 | -44.50% | 880,753 | 1,587,041 |
+| `BM_JobThroughput/1/0` | 105.51 | 104.58 | -0.88% | 598,981 | 9,559,631 |
+| `BM_JobThroughput/2/0` | 240.57 | 139.70 | -41.93% | 1,657,444 | 7,154,998 |
+| `BM_JobThroughput/4/0` | 407.38 | 219.49 | -46.12% | 2,454,014 | 4,552,732 |
+| `BM_JobThroughput/8/0` | 1,113.88 | 567.72 | -49.03% | 895,718 | 1,761,191 |
+| `BM_JobThroughput/8/1` | 1,137.88 | 553.04 | -51.40% | 878,810 | 1,808,172 |
+| `BM_JobThroughput/8/10` | 396.33 | 165.83 | -58.16% | 1,372,151 | 1,628,614 |
+| `BM_BatchJobSubmission/4/10` | 1,601.84 | 1,044.82 | -34.77% | 6,242,822 | 9,571,066 |
+| `BM_BatchJobSubmission/4/100` | 7,158.80 | 5,819.65 | -18.71% | 13,968,813 | 17,183,157 |
+| `BM_BatchJobSubmission/4/1000` | 58,821.24 | 46,615.46 | -20.75% | 17,000,663 | 21,452,111 |
+| `BM_BatchJobSubmission/8/10` | 5,014.61 | 2,696.51 | -46.23% | 1,994,174 | 3,708,499 |
+| `BM_BatchJobSubmission/8/100` | 15,205.01 | 10,359.30 | -31.87% | 6,576,781 | 9,653,162 |
+| `BM_BatchJobSubmission/8/1000` | 92,280.89 | 54,542.76 | -40.89% | 10,836,480 | 18,334,239 |
+| `BM_ScalingEfficiency/1` | 14,447,500.00 | 11,090,461.54 | -23.24% | 692,161 | 901,676 |
+| `BM_ScalingEfficiency/2` | 7,788,611.11 | 6,017,434.78 | -22.74% | 1,283,926 | 1,661,838 |
+| `BM_ScalingEfficiency/4` | 588,286.20 | 280,063.16 | -52.39% | 16,998,529 | 35,706,232 |
 
 ### 2.2 Queue Contention Benchmarks (`queue_contention_benchmark`, real time lower is better)
 
