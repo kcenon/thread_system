@@ -14,6 +14,7 @@
 #include <kcenon/thread/core/thread_pool.h>
 #include <kcenon/thread/core/thread_worker.h>
 #include <kcenon/thread/core/cancellable_future.h>
+#include <kcenon/thread/core/future_job.h>
 #include <kcenon/thread/core/submit_options.h>
 #include <kcenon/thread/utils/when_helpers.h>
 
@@ -317,6 +318,129 @@ TEST_F(FuturePromiseTest, WhenAllPropagatesException) {
 
     auto combined = when_all(std::move(f1), std::move(f2));
     EXPECT_THROW(combined.get(), std::runtime_error);
+}
+
+// Regression test for Issue #808: future_job embeds std::promise<R> directly
+// without an extra heap allocation for std::shared_ptr<std::promise<R>>.
+TEST_F(FuturePromiseTest, FutureJobDirectPromiseAllModes) {
+    // 1. Value return executed through the pool
+    {
+        auto fj = std::make_unique<future_job<int>>([]() { return 42; }, "int_fj");
+        auto fut = fj->get_future();
+        ASSERT_TRUE(pool_->enqueue(std::move(fj)).is_ok());
+        EXPECT_EQ(fut.get(), 42);
+    }
+
+    // 2. Void return executed through the pool
+    {
+        std::atomic<int> called{0};
+        auto fj = std::make_unique<future_job<void>>([&called]() {
+            called.fetch_add(1, std::memory_order_relaxed);
+        }, "void_fj");
+        auto fut = fj->get_future();
+        ASSERT_TRUE(pool_->enqueue(std::move(fj)).is_ok());
+        EXPECT_NO_THROW(fut.get());
+        EXPECT_EQ(called.load(), 1);
+    }
+
+    // 3. Move-only return type
+    {
+        auto fj = std::make_unique<future_job<std::unique_ptr<int>>>([]() {
+            return std::make_unique<int>(99);
+        }, "move_only_fj");
+        auto fut = fj->get_future();
+        ASSERT_TRUE(pool_->enqueue(std::move(fj)).is_ok());
+        auto val = fut.get();
+        ASSERT_NE(val, nullptr);
+        EXPECT_EQ(*val, 99);
+    }
+
+    // 4. Exception propagation
+    {
+        auto fj = std::make_unique<future_job<int>>([]() -> int {
+            throw std::runtime_error("direct promise boom");
+        }, "throw_fj");
+        auto fut = fj->get_future();
+        ASSERT_TRUE(pool_->enqueue(std::move(fj)).is_ok());
+        EXPECT_THROW((void)fut.get(), std::runtime_error);
+    }
+
+    // 5. Pre-cancelled token prevents execution and sets future exception
+    {
+        std::atomic<bool> body_ran{false};
+        auto token = cancellation_token::create();
+        token.cancel();
+        auto fj = std::make_unique<future_job<int>>([&body_ran]() {
+            body_ran.store(true, std::memory_order_relaxed);
+            return 7;
+        }, "cancelled_fj");
+        fj->with_cancellation(token);
+        auto fut = fj->get_future();
+        std::unique_ptr<job> base_job = std::move(fj);
+        auto work_res = base_job->do_work();
+        EXPECT_TRUE(work_res.is_err());
+        EXPECT_FALSE(body_ran.load());
+        EXPECT_THROW((void)fut.get(), std::runtime_error);
+    }
+}
+
+// Regression stress test for Issue #808: submit_wait_any runs via queued jobs
+// without spawning detached OS threads per future.
+TEST_F(FuturePromiseTest, SubmitWaitAnyStressAndEdgeCases) {
+    // Empty input returns invalid_argument error immediately
+    {
+        std::vector<std::function<int()>> empty_tasks;
+        auto res = pool_->submit_wait_any(std::move(empty_tasks));
+        EXPECT_TRUE(res.is_err());
+    }
+
+    // Move-only return type works in submit_wait_any
+    {
+        std::vector<std::function<std::unique_ptr<int>()>> tasks;
+        for (int i = 1; i <= 4; ++i) {
+            tasks.emplace_back([i]() {
+                if (i < 4) {
+                    std::this_thread::sleep_for(std::chrono::milliseconds(15));
+                }
+                return std::make_unique<int>(i * 10);
+            });
+        }
+        auto res = pool_->submit_wait_any(std::move(tasks));
+        ASSERT_TRUE(res.is_ok());
+        ASSERT_NE(res.value(), nullptr);
+        EXPECT_GE(*res.value(), 10);
+        EXPECT_LE(*res.value(), 40);
+    }
+
+    // First completing exception propagates cleanly when tasks throw
+    {
+        std::vector<std::function<int()>> failing_tasks;
+        for (int i = 0; i < 4; ++i) {
+            failing_tasks.emplace_back([]() -> int {
+                throw std::runtime_error("all failed");
+            });
+        }
+        auto res = pool_->submit_wait_any(std::move(failing_tasks));
+        EXPECT_TRUE(res.is_err());
+    }
+
+    // Repeated batches stress test (60 * 8 = 480 tasks, zero detached threads)
+    for (int round = 0; round < 60; ++round) {
+        std::vector<std::function<int()>> tasks;
+        tasks.reserve(8);
+        for (int i = 0; i < 8; ++i) {
+            tasks.emplace_back([round, i]() {
+                if (i != (round % 8)) {
+                    std::this_thread::sleep_for(std::chrono::microseconds(200));
+                }
+                return i;
+            });
+        }
+        auto res = pool_->submit_wait_any(std::move(tasks));
+        ASSERT_TRUE(res.is_ok());
+        EXPECT_GE(res.value(), 0);
+        EXPECT_LT(res.value(), 8);
+    }
 }
 
 } // namespace kcenon::thread::test

@@ -68,33 +68,48 @@ auto adaptive_job_queue::enqueue(std::unique_ptr<job>&& j) -> common::VoidResult
         return common::error_info{static_cast<int>(error_code::invalid_argument), "Cannot enqueue null job", "thread_system"};
     }
 
-    // Announce which queue this enqueue uses, then confirm the mode. If a
-    // mode switch got in between, withdraw and choose again: the migration
-    // may already have drained that queue. See in_flight_enqueues_.
-    mode current;
-    while (true) {
-        current = current_mode_.load(std::memory_order_seq_cst);
-        auto& announced = in_flight_enqueues_[mode_index(current)];
-        announced.fetch_add(1, std::memory_order_seq_cst);
-        if (current_mode_.load(std::memory_order_seq_cst) == current) {
-            break;
+    if (policy_ == policy::accuracy_first) {
+        auto result = mutex_queue_->enqueue(std::move(j));
+        if (result.is_ok()) {
+            enqueue_count_.fetch_add(1, std::memory_order_relaxed);
         }
-        announced.fetch_sub(1, std::memory_order_seq_cst);
+        return result;
     }
 
-    // Withdraw the announcement on every exit path, including an exception
-    // from the wrapped queue: a count that stays up would block migration.
-    struct in_flight_guard {
-        std::atomic<int>& count;
-        ~in_flight_guard() { count.fetch_sub(1, std::memory_order_seq_cst); }
-    } announced_guard{in_flight_enqueues_[mode_index(current)]};
+    common::VoidResult result = common::ok();
+    {
+        // Announce which queue this enqueue uses on this thread's stripe, then
+        // confirm the mode. If a mode switch got in between, withdraw and choose
+        // again: the migration may already have drained that queue.
+        const std::size_t stripe = thread_stripe_index();
+        mode current;
+        while (true) {
+            current = current_mode_.load(std::memory_order_seq_cst);
+            auto& announced = in_flight_enqueues_[mode_index(current)][stripe].value;
+            announced.fetch_add(1, std::memory_order_seq_cst);
+            if (current_mode_.load(std::memory_order_seq_cst) == current) {
+                break;
+            }
+            announced.fetch_sub(1, std::memory_order_seq_cst);
+        }
 
-    common::VoidResult result = (current == mode::mutex)
-        ? mutex_queue_->enqueue(std::move(j))
-        : lockfree_queue_->enqueue(std::move(j));
+        // Withdraw the announcement on every exit path, including an exception
+        // from the wrapped queue: a count that stays up would block migration.
+        struct in_flight_guard {
+            std::atomic<int>& count;
+            ~in_flight_guard() { count.fetch_sub(1, std::memory_order_seq_cst); }
+        } announced_guard{in_flight_enqueues_[mode_index(current)][stripe].value};
+
+        result = (current == mode::mutex)
+            ? mutex_queue_->enqueue(std::move(j))
+            : lockfree_queue_->enqueue(std::move(j));
+    }
 
     if (result.is_ok()) {
-        enqueue_count_.fetch_add(1, std::memory_order_relaxed);
+        const auto count = enqueue_count_.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (policy_ == policy::balanced && (count & kAdaptSampleMask) == 0) {
+            maybe_adapt_mode();
+        }
     }
 
     return result;
@@ -103,6 +118,14 @@ auto adaptive_job_queue::enqueue(std::unique_ptr<job>&& j) -> common::VoidResult
 auto adaptive_job_queue::dequeue() -> common::Result<std::unique_ptr<job>> {
     if (stopped_.load(std::memory_order_acquire)) {
         return common::error_info{static_cast<int>(error_code::queue_stopped), "Queue is stopped", "thread_system"};
+    }
+
+    if (policy_ == policy::accuracy_first) {
+        auto result = mutex_queue_->try_dequeue();
+        if (result.is_ok()) {
+            dequeue_count_.fetch_add(1, std::memory_order_relaxed);
+        }
+        return result;
     }
 
     common::Result<std::unique_ptr<job>> result = common::error_info{static_cast<int>(error_code::queue_empty), "Queue is empty", "thread_system"};
@@ -124,7 +147,10 @@ auto adaptive_job_queue::dequeue() -> common::Result<std::unique_ptr<job>> {
     }
 
     if (result.is_ok()) {
-        dequeue_count_.fetch_add(1, std::memory_order_relaxed);
+        const auto count = dequeue_count_.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (policy_ == policy::balanced && (count & kAdaptSampleMask) == 0) {
+            maybe_adapt_mode();
+        }
     }
 
     return result;
@@ -133,6 +159,14 @@ auto adaptive_job_queue::dequeue() -> common::Result<std::unique_ptr<job>> {
 auto adaptive_job_queue::try_dequeue() -> common::Result<std::unique_ptr<job>> {
     if (stopped_.load(std::memory_order_acquire)) {
         return common::error_info{static_cast<int>(error_code::queue_stopped), "Queue is stopped", "thread_system"};
+    }
+
+    if (policy_ == policy::accuracy_first) {
+        auto result = mutex_queue_->try_dequeue();
+        if (result.is_ok()) {
+            dequeue_count_.fetch_add(1, std::memory_order_relaxed);
+        }
+        return result;
     }
 
     common::Result<std::unique_ptr<job>> result = common::error_info{static_cast<int>(error_code::queue_empty), "Queue is empty", "thread_system"};
@@ -154,7 +188,10 @@ auto adaptive_job_queue::try_dequeue() -> common::Result<std::unique_ptr<job>> {
     }
 
     if (result.is_ok()) {
-        dequeue_count_.fetch_add(1, std::memory_order_relaxed);
+        const auto count = dequeue_count_.fetch_add(1, std::memory_order_relaxed) + 1;
+        if (policy_ == policy::balanced && (count & kAdaptSampleMask) == 0) {
+            maybe_adapt_mode();
+        }
     }
 
     return result;
@@ -359,6 +396,11 @@ void adaptive_job_queue::migrate_to_mode(mode target) {
         return; // Already in target mode
     }
 
+    if (target != mode::mutex && policy_ == policy::balanced &&
+        accuracy_guard_count_.load(std::memory_order_seq_cst) > 0) {
+        return;
+    }
+
     // Update time tracking before mode change
     update_mode_time();
 
@@ -372,9 +414,10 @@ void adaptive_job_queue::migrate_to_mode(mode target) {
     // After this, no enqueue can land in the old queue until the mode is
     // switched back, so the drain below leaves it empty. See
     // in_flight_enqueues_ for why both sides need seq_cst.
-    auto& old_in_flight = in_flight_enqueues_[mode_index(current)];
-    while (old_in_flight.load(std::memory_order_seq_cst) != 0) {
-        std::this_thread::yield();
+    for (auto& stripe_counter : in_flight_enqueues_[mode_index(current)]) {
+        while (stripe_counter.value.load(std::memory_order_seq_cst) != 0) {
+            std::this_thread::yield();
+        }
     }
 
     if (target == mode::mutex) {
@@ -423,6 +466,23 @@ void adaptive_job_queue::migrate_to_mode(mode target) {
 
     // Reset mode start time
     mode_start_time_ = std::chrono::steady_clock::now();
+}
+
+void adaptive_job_queue::maybe_adapt_mode() {
+    if (policy_ != policy::balanced || stopped_.load(std::memory_order_acquire)) {
+        return;
+    }
+
+    if (accuracy_guard_count_.load(std::memory_order_acquire) > 0) {
+        return;
+    }
+
+    const mode target = determine_mode_for_balanced();
+    if (target == current_mode_.load(std::memory_order_acquire)) {
+        return;
+    }
+
+    migrate_to_mode(target);
 }
 
 void adaptive_job_queue::update_mode_time() {

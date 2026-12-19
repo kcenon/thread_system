@@ -33,8 +33,8 @@ namespace kcenon::thread {
  * rather than creating future_job instances manually.
  *
  * ### Thread Safety
- * - The promise is stored in a shared_ptr to ensure safe access from
- *   both the job execution context and the caller context.
+ * - The promise is embedded directly in future_job, which is owned by a
+ *   unique_ptr until execution finishes.
  * - The future can be retrieved before or after job execution.
  *
  * ### Exception Handling
@@ -58,7 +58,7 @@ public:
     explicit future_job(F&& callable, const std::string& name = "future_job")
         : job(name)
         , callable_(std::forward<F>(callable))
-        , promise_(std::make_shared<std::promise<R>>())
+        , promise_()
     {}
 
     /**
@@ -70,7 +70,7 @@ public:
      *       The future remains valid after the job is moved.
      */
     [[nodiscard]] auto get_future() -> std::future<R> {
-        return promise_->get_future();
+        return promise_.get_future();
     }
 
 protected:
@@ -87,7 +87,7 @@ protected:
     [[nodiscard]] auto do_work() -> common::VoidResult override {
         // Check for cancellation before starting
         if (cancellation_token_.is_cancelled()) {
-            promise_->set_exception(
+            promise_.set_exception(
                 std::make_exception_ptr(
                     std::runtime_error("Job cancelled before execution")
                 )
@@ -98,12 +98,12 @@ protected:
         try {
             if constexpr (std::is_void_v<R>) {
                 callable_();
-                promise_->set_value();
+                promise_.set_value();
             } else {
-                promise_->set_value(callable_());
+                promise_.set_value(callable_());
             }
         } catch (...) {
-            promise_->set_exception(std::current_exception());
+            promise_.set_exception(std::current_exception());
             return make_error_result(
                 error_code::job_execution_failed,
                 "Exception thrown during job execution"
@@ -115,7 +115,7 @@ protected:
 
 private:
     std::function<R()> callable_;
-    std::shared_ptr<std::promise<R>> promise_;
+    std::promise<R> promise_;
 };
 
 } // namespace kcenon::thread

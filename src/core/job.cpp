@@ -53,6 +53,7 @@ namespace kcenon::thread
 	job::job(const std::string& name)
 		: name_(name)
 		, data_(std::vector<uint8_t>())
+		, cancellation_token_(cancellation_token::create_empty())
 		, job_id_(next_job_id_.fetch_add(1, std::memory_order_relaxed))
 		, enqueue_time_(std::chrono::steady_clock::now())
 	{
@@ -83,6 +84,16 @@ namespace kcenon::thread
 	job::job(const std::vector<uint8_t>& data, const std::string& name)
 		: name_(name)
 		, data_(data)
+		, cancellation_token_(cancellation_token::create_empty())
+		, job_id_(next_job_id_.fetch_add(1, std::memory_order_relaxed))
+		, enqueue_time_(std::chrono::steady_clock::now())
+	{
+	}
+
+	job::job(std::vector<uint8_t>&& data, const std::string& name)
+		: name_(name)
+		, data_(std::move(data))
+		, cancellation_token_(cancellation_token::create_empty())
 		, job_id_(next_job_id_.fetch_add(1, std::memory_order_relaxed))
 		, enqueue_time_(std::chrono::steady_clock::now())
 	{

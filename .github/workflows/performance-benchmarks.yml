@@ -43,19 +43,31 @@ jobs:
     - name: Configure CMake (Release build for accurate benchmarks)
       run: |
         BUILD_WITH_COMMON="OFF"
+        PREFIX_ARG=""
         if [ -d "../common_system" ]; then
           BUILD_WITH_COMMON="ON"
+          cmake -B ../build-common -S ../common_system -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCOMMON_BUILD_TESTS=OFF \
+            -DCOMMON_BUILD_EXAMPLES=OFF \
+            -DCOMMON_BUILD_BENCHMARKS=OFF \
+            -DCOMMON_HEADER_ONLY=ON \
+            -DCMAKE_INSTALL_PREFIX="$PWD/../deps-install"
+          cmake --install ../build-common
+          PREFIX_ARG="-DCMAKE_PREFIX_PATH=$PWD/../deps-install"
         fi
 
         cmake -B build -G Ninja \
           -DCMAKE_BUILD_TYPE=Release \
           -DCMAKE_CXX_FLAGS="-O3 -DNDEBUG -march=native" \
-          -DKCENON_WITH_COMMON_SYSTEM=$BUILD_WITH_COMMON \
+          -DBUILD_WITH_COMMON_SYSTEM=$BUILD_WITH_COMMON \
+          $PREFIX_ARG \
+          -DBUILD_BENCHMARKS=ON \
           -DBUILD_TESTING=OFF \
           -DBUILD_INTEGRATION_TESTS=OFF
 
     - name: Build benchmarks
-      run: cmake --build build --config Release || true
+      run: cmake --build build --target gbench_thread_pool queue_contention_benchmark -j || true
 
     - name: Collect system information
       run: |
@@ -75,16 +87,15 @@ jobs:
         cd build
         mkdir -p benchmark-results
 
-        # baseline_metrics 벤치마크 실행 (있는 경우)
-        if [ -f "bin/baseline_metrics" ]; then
-          echo "Running baseline_metrics..."
-          ./bin/baseline_metrics \
+        if [ -f "bin/gbench_thread_pool" ]; then
+          echo "Running gbench_thread_pool baseline snapshot..."
+          ./bin/gbench_thread_pool \
+            --benchmark_filter="^(BM_ThreadPoolCreation|BM_EmptyJobSubmission|BM_JobThroughput/[0-9]+/(0|1|10)$|BM_BatchJobSubmission|BM_ScalingEfficiency/[124]$)" \
             --benchmark_format=json \
             --benchmark_out=benchmark-results/baseline.json \
-            --benchmark_repetitions=3 \
-            --benchmark_report_aggregates_only=true || echo "baseline_metrics not available"
+            --benchmark_min_time=0.1s || echo "gbench_thread_pool failed"
         else
-          echo "baseline_metrics benchmark not found, skipping"
+          echo "gbench_thread_pool benchmark not found, skipping"
         fi
 
     - name: Run detailed benchmarks
@@ -93,25 +104,20 @@ jobs:
         cd build
         mkdir -p benchmark-results
 
-        # 모든 벤치마크 실행
-        for bench in bin/*benchmark* bin/*_bench; do
-          if [ -x "$bench" ] && [ -f "$bench" ]; then
-            name=$(basename "$bench")
-            echo "Running $name..."
-            "$bench" \
-              --benchmark_format=json \
-              --benchmark_out="benchmark-results/${name}.json" \
-              --benchmark_repetitions=3 \
-              --benchmark_report_aggregates_only=true || echo "$name failed, continuing..."
-          fi
-        done
+        if [ -f "bin/queue_contention_benchmark" ]; then
+          echo "Running queue_contention_benchmark..."
+          ./bin/queue_contention_benchmark \
+            --benchmark_format=json \
+            --benchmark_out=benchmark-results/queue_contention_benchmark.json \
+            --benchmark_min_time=0.1s || echo "queue_contention_benchmark failed"
+        fi
 
     - name: Generate performance report
       run: |
         if [ -d "build/benchmark-results" ] && [ "$(ls -A build/benchmark-results/*.json 2>/dev/null)" ]; then
           python3 scripts/generate_performance_report.py \
             --input build/benchmark-results \
-            --baseline BASELINE.md \
+            --baseline docs/performance/BASELINE.md \
             --output performance-report.md \
             --system-info system-info.md
         else
@@ -189,7 +195,7 @@ jobs:
         mkdir -p gh-pages
         python3 scripts/generate_performance_dashboard.py \
           --data-dir build/benchmark-results \
-          --baseline BASELINE.md \
+          --baseline docs/performance/BASELINE.md \
           --output gh-pages/index.html
 
     - name: Publish to GitHub Pages

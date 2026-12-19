@@ -397,7 +397,7 @@ namespace kcenon::thread
 		std::function<common::VoidResult()> work_fn_;
 		std::function<common::VoidResult(const std::vector<uint8_t>&)> data_work_fn_;
 
-		cancellation_token cancellation_token_;
+		cancellation_token cancellation_token_{cancellation_token::create_empty()};
 		bool has_cancellation_{false};
 
 		std::function<void(common::VoidResult)> on_complete_;

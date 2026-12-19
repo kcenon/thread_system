@@ -7,6 +7,20 @@
 #include <kcenon/thread/core/thread_pool.h>
 #include <kcenon/thread/core/job_queue.h>
 #include <kcenon/thread/core/callback_job.h>
+#include <kcenon/thread/core/cancellation_token.h>
+#include <kcenon/thread/core/thread_logger.h>
+#include <kcenon/thread/interfaces/thread_context.h>
+#include <kcenon/thread/metrics/metrics_base.h>
+#include <kcenon/thread/metrics/thread_pool_metrics.h>
+
+#include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <mutex>
+#include <string>
+#include <string_view>
+#include <thread>
+#include <vector>
 
 using namespace kcenon::thread;
 using namespace kcenon;
@@ -450,4 +464,377 @@ TEST(thread_pool_test, EnqueueMetricsWithAndWithoutLatencyCollection)
             EXPECT_EQ(pool.enhanced_metrics_snapshot().current_queue_depth, 3);
         }
     }
+}
+
+// Regression test for Issue #808: verify cache-line padding on hot metrics
+// counters and skipping unnecessary fetch_add when duration_ns == 0.
+TEST(thread_pool_test, MetricsCacheLineAlignmentAndZeroDuration)
+{
+    static_assert(alignof(metrics::MetricsBase) >= 64,
+        "MetricsBase must be cache-line aligned");
+    static_assert(alignof(metrics::ThreadPoolMetrics) >= 64,
+        "ThreadPoolMetrics must be cache-line aligned");
+
+    metrics::ThreadPoolMetrics m;
+    m.record_submission(2);
+    m.record_enqueue(2);
+    m.record_execution(0, true);
+    m.record_execution(0, false);
+
+    const auto snap = m.snapshot();
+    EXPECT_EQ(snap.tasks_submitted, 2);
+    EXPECT_EQ(snap.tasks_enqueued, 2);
+    EXPECT_EQ(snap.tasks_executed, 1);
+    EXPECT_EQ(snap.tasks_failed, 1);
+    EXPECT_EQ(snap.total_busy_time_ns, 0);
+}
+
+// Regression test for Issue #808: explicit user cancellation tokens must not be
+// clobbered by thread_worker, while unconfigured jobs receive the worker token
+// (and restarted pools reset cancelled worker tokens).
+TEST(thread_pool_test, UserCancellationTokenPreservedByWorker)
+{
+    class InspectTokenJob final : public job
+    {
+    public:
+        InspectTokenJob(std::atomic<bool>& saw_cancelled,
+                        std::atomic<bool>& saw_empty,
+                        std::atomic<bool>* wait_for_stop = nullptr,
+                        std::atomic<bool>* done_flag = nullptr,
+                        std::mutex* done_mutex = nullptr,
+                        std::condition_variable* done_cv = nullptr)
+            : job("inspect_token_job")
+            , saw_cancelled_(saw_cancelled)
+            , saw_empty_(saw_empty)
+            , wait_for_stop_(wait_for_stop)
+            , done_flag_(done_flag)
+            , done_mutex_(done_mutex)
+            , done_cv_(done_cv)
+        {}
+
+        [[nodiscard]] auto do_work() -> common::VoidResult override
+        {
+            saw_empty_.store(cancellation_token_.is_empty(), std::memory_order_release);
+            if (wait_for_stop_ != nullptr)
+            {
+                wait_for_stop_->store(true, std::memory_order_release);
+                while (!cancellation_token_.is_cancelled())
+                {
+                    std::this_thread::yield();
+                }
+            }
+            saw_cancelled_.store(cancellation_token_.is_cancelled(), std::memory_order_release);
+            if (done_flag_ != nullptr && done_mutex_ != nullptr && done_cv_ != nullptr)
+            {
+                std::lock_guard<std::mutex> lock(*done_mutex_);
+                done_flag_->store(true, std::memory_order_release);
+                done_cv_->notify_one();
+            }
+            return common::ok();
+        }
+
+    private:
+        std::atomic<bool>& saw_cancelled_;
+        std::atomic<bool>& saw_empty_;
+        std::atomic<bool>* wait_for_stop_;
+        std::atomic<bool>* done_flag_;
+        std::mutex* done_mutex_;
+        std::condition_variable* done_cv_;
+    };
+
+    auto pool = std::make_shared<thread_pool>("cancel_preserve_pool");
+    ASSERT_TRUE(pool->enqueue(std::make_unique<thread_worker>()).is_ok());
+    ASSERT_TRUE(pool->start().is_ok());
+
+    // 1. Explicit pre-cancelled user token is preserved by worker
+    {
+        auto user_token = cancellation_token::create();
+        user_token.cancel();
+
+        std::atomic<bool> saw_cancelled{false};
+        std::atomic<bool> saw_empty{true};
+        std::atomic<bool> done{false};
+        std::mutex m;
+        std::condition_variable cv;
+
+        auto j = std::make_unique<InspectTokenJob>(
+            saw_cancelled, saw_empty, nullptr, &done, &m, &cv);
+        j->with_cancellation(user_token);
+        ASSERT_TRUE(pool->enqueue(std::move(j)).is_ok());
+
+        std::unique_lock<std::mutex> lock(m);
+        cv.wait(lock, [&done]() { return done.load(std::memory_order_acquire); });
+
+        EXPECT_FALSE(saw_empty.load());
+        EXPECT_TRUE(saw_cancelled.load());
+    }
+
+    // 2. Job without explicit token receives worker token; immediate stop cancels it
+    {
+        std::atomic<bool> saw_cancelled{false};
+        std::atomic<bool> saw_empty{true};
+        std::atomic<bool> entered{false};
+
+        auto j = std::make_unique<InspectTokenJob>(saw_cancelled, saw_empty, &entered);
+        ASSERT_TRUE(pool->enqueue(std::move(j)).is_ok());
+
+        while (!entered.load(std::memory_order_acquire))
+        {
+            std::this_thread::yield();
+        }
+        EXPECT_TRUE(pool->stop(true).is_ok());
+        EXPECT_FALSE(saw_empty.load());
+        EXPECT_TRUE(saw_cancelled.load());
+    }
+}
+
+// Regression test for Issue #808: verify default thread_worker disables time
+// tag by default and skips formatting/log calls when debug logging is off.
+TEST(thread_pool_test, LoggingAndTimeTagGating)
+{
+    class CountingLogger final : public common::interfaces::ILogger
+    {
+    public:
+        explicit CountingLogger(bool debug_enabled)
+            : level_(debug_enabled
+                ? common::interfaces::log_level::debug
+                : common::interfaces::log_level::warning)
+        {}
+
+        common::VoidResult log(common::interfaces::log_level level,
+                               const std::string& message) override
+        {
+            (void)message;
+            if (is_enabled(level))
+            {
+                log_calls_.fetch_add(1, std::memory_order_relaxed);
+            }
+            return common::ok();
+        }
+
+        common::VoidResult log(common::interfaces::log_level level,
+                               std::string_view message,
+                               const common::source_location& loc) override
+        {
+            (void)message;
+            (void)loc;
+            if (is_enabled(level))
+            {
+                log_calls_.fetch_add(1, std::memory_order_relaxed);
+            }
+            return common::ok();
+        }
+
+        common::VoidResult log(const common::interfaces::log_entry& entry) override
+        {
+            if (is_enabled(entry.level))
+            {
+                log_calls_.fetch_add(1, std::memory_order_relaxed);
+            }
+            return common::ok();
+        }
+
+        bool is_enabled(common::interfaces::log_level level) const override
+        {
+            return static_cast<int>(level) >= static_cast<int>(level_.load(std::memory_order_relaxed))
+                && level != common::interfaces::log_level::off;
+        }
+
+        common::VoidResult set_level(common::interfaces::log_level level) override
+        {
+            level_.store(level, std::memory_order_relaxed);
+            return common::ok();
+        }
+
+        common::interfaces::log_level get_level() const override
+        {
+            return level_.load(std::memory_order_relaxed);
+        }
+
+        common::VoidResult flush() override { return common::ok(); }
+
+        [[nodiscard]] int calls() const noexcept
+        {
+            return log_calls_.load(std::memory_order_relaxed);
+        }
+
+    private:
+        std::atomic<common::interfaces::log_level> level_;
+        std::atomic<int> log_calls_{0};
+    };
+
+    // When debug is disabled and default time tag is false, worker skips logs
+    // and per-job clock reads (total_busy_time_ns stays 0).
+    {
+        auto logger = std::make_shared<CountingLogger>(false);
+        thread_context ctx(logger, nullptr);
+        auto pool = std::make_shared<thread_pool>("quiet_pool", ctx);
+        ASSERT_TRUE(pool->enqueue(std::make_unique<thread_worker>(false, ctx)).is_ok());
+        ASSERT_TRUE(pool->start().is_ok());
+
+        std::atomic<int> executed{0};
+        for (int i = 0; i < 100; ++i)
+        {
+            ASSERT_TRUE(pool->enqueue(std::make_unique<callback_job>([&executed]() {
+                executed.fetch_add(1, std::memory_order_acq_rel);
+                return common::ok();
+            })).is_ok());
+        }
+        while (executed.load(std::memory_order_acquire) < 100)
+        {
+            std::this_thread::yield();
+        }
+        EXPECT_EQ(pool->metrics().snapshot().total_busy_time_ns, 0u);
+        ASSERT_TRUE(pool->stop().is_ok());
+        EXPECT_EQ(executed.load(), 100);
+        EXPECT_EQ(logger->calls(), 0);
+    }
+
+    // When time tag is explicitly enabled, per-job timing is recorded; debug
+    // completion logs also trigger unless thread_logger SDOF shutdown was armed.
+    {
+        auto logger = std::make_shared<CountingLogger>(true);
+        thread_context ctx(logger, nullptr);
+        auto pool = std::make_shared<thread_pool>("timed_log_pool", ctx);
+        ASSERT_TRUE(pool->enqueue(std::make_unique<thread_worker>(true, ctx)).is_ok());
+        ASSERT_TRUE(pool->start().is_ok());
+
+        std::atomic<int> executed{0};
+        for (int i = 0; i < 10; ++i)
+        {
+            ASSERT_TRUE(pool->enqueue(std::make_unique<callback_job>([&executed]() {
+                std::this_thread::sleep_for(std::chrono::microseconds(50));
+                executed.fetch_add(1, std::memory_order_acq_rel);
+                return common::ok();
+            })).is_ok());
+        }
+        while (executed.load(std::memory_order_acquire) < 10)
+        {
+            std::this_thread::yield();
+        }
+        EXPECT_GT(pool->metrics().snapshot().total_busy_time_ns, 0u);
+        ASSERT_TRUE(pool->stop().is_ok());
+        EXPECT_EQ(executed.load(), 10);
+        if (thread_logger::is_shutting_down())
+        {
+            EXPECT_EQ(logger->calls(), 0);
+        }
+        else
+        {
+            EXPECT_GE(logger->calls(), 10);
+        }
+    }
+}
+
+// Regression test for Issue #808: wake_interval access uses lock-free atomics.
+TEST(thread_pool_test, WakeIntervalAtomicConcurrency)
+{
+    thread_worker worker;
+    std::atomic<bool> stop_flag{false};
+
+    std::thread writer([&]() {
+        for (int i = 0; i < 5000; ++i)
+        {
+            if ((i % 2) == 0)
+            {
+                worker.set_wake_interval(std::chrono::milliseconds(1 + (i % 50)));
+            }
+            else
+            {
+                worker.set_wake_interval(std::nullopt);
+            }
+        }
+        stop_flag.store(true, std::memory_order_release);
+    });
+
+    std::thread reader([&]() {
+        while (!stop_flag.load(std::memory_order_acquire))
+        {
+            auto val = worker.get_wake_interval();
+            if (val.has_value())
+            {
+                EXPECT_GE(val->count(), 1);
+                EXPECT_LE(val->count(), 50);
+            }
+        }
+    });
+
+    writer.join();
+    reader.join();
+}
+
+TEST(thread_pool_test, NoLostWakeupWithBoundedSpinner)
+{
+    auto pool = std::make_shared<thread_pool>("spinner_wakeup_test");
+    std::vector<std::unique_ptr<thread_worker>> workers;
+    workers.reserve(8);
+    for (int i = 0; i < 8; ++i)
+    {
+        workers.push_back(std::make_unique<thread_worker>());
+    }
+    ASSERT_TRUE(pool->enqueue_batch(std::move(workers)).is_ok());
+    ASSERT_TRUE(pool->start().is_ok());
+
+    const std::vector<int> delays_us{0, 1, 5, 20, 50};
+    const std::vector<std::size_t> batch_sizes{1, 2, 10, 32};
+
+    std::atomic<std::size_t> completed{0};
+    const std::size_t expected = [&]() {
+        std::size_t total = delays_us.size() * 5;
+        for (const std::size_t bsize : batch_sizes)
+        {
+            total += 3 * bsize;
+        }
+        return total;
+    }();
+
+    std::mutex done_mutex;
+    std::condition_variable done_cv;
+
+    auto record_completion = [&, expected]() -> common::VoidResult {
+        const auto done = completed.fetch_add(1, std::memory_order_acq_rel) + 1;
+        if (done >= expected)
+        {
+            std::lock_guard<std::mutex> lock(done_mutex);
+            done_cv.notify_all();
+        }
+        return common::ok();
+    };
+
+    for (const int delay_us : delays_us)
+    {
+        for (int i = 0; i < 5; ++i)
+        {
+            if (delay_us > 0)
+            {
+                std::this_thread::sleep_for(std::chrono::microseconds(delay_us));
+            }
+            ASSERT_TRUE(pool->enqueue(std::make_unique<callback_job>(record_completion)).is_ok());
+        }
+    }
+
+    for (int round = 0; round < 3; ++round)
+    {
+        for (const std::size_t bsize : batch_sizes)
+        {
+            std::vector<std::unique_ptr<job>> batch;
+            batch.reserve(bsize);
+            for (std::size_t j = 0; j < bsize; ++j)
+            {
+                batch.push_back(std::make_unique<callback_job>(record_completion));
+            }
+            ASSERT_TRUE(pool->enqueue_batch(std::move(batch)).is_ok());
+            std::this_thread::sleep_for(std::chrono::microseconds(25));
+        }
+    }
+
+    {
+        std::unique_lock<std::mutex> lock(done_mutex);
+        const bool finished = done_cv.wait_for(
+            lock, std::chrono::seconds(5),
+            [&]() { return completed.load(std::memory_order_acquire) >= expected; });
+        EXPECT_TRUE(finished) << "Completed " << completed.load() << " of " << expected;
+    }
+
+    EXPECT_TRUE(pool->stop().is_ok());
 }

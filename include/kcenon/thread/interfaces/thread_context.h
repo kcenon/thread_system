@@ -76,6 +76,15 @@ public:
     }
 
     /**
+     * @brief Check if logging is enabled for the specified level
+     * @param level Log level to check
+     * @return True if logger is present, not shutting down, and level is enabled
+     */
+    [[nodiscard]] bool is_logging_enabled(common::interfaces::log_level level) const {
+        return !thread_logger::is_shutting_down() && logger_ && logger_->is_enabled(level);
+    }
+
+    /**
      * @brief Log a message if logger is available
      * @param level Log level (common::interfaces::log_level)
      * @param message Log message

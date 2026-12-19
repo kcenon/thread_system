@@ -26,13 +26,13 @@ def parse_baseline(baseline_file: str) -> Dict[str, float]:
         content = f.read()
         import re
 
-        # Throughput 파싱
-        throughput_match = re.search(r'Throughput.*?(\d[\d,]+)\s*jobs/second', content)
+        # Throughput parsing
+        throughput_match = re.search(r'Throughput.*?(\d[\d,]+(?:\.\d+)?)\s*jobs/second', content)
         if throughput_match:
             baselines['throughput'] = float(throughput_match.group(1).replace(',', ''))
 
-        # Latency 파싱
-        latency_match = re.search(r'Latency.*?<(\d+(?:\.\d+)?)\s*μs', content)
+        # Latency parsing
+        latency_match = re.search(r'Latency.*?<(\d+(?:\.\d+)?)\s*(?:us|\u03bcs)', content)
         if latency_match:
             baselines['latency_us'] = float(latency_match.group(1))
 
@@ -54,13 +54,14 @@ def extract_key_metrics(results: Dict[str, Any]) -> Dict[str, float]:
         for bench in benchmarks:
             name = bench.get('name', '')
 
-            # Throughput 계산
+            # Throughput calculation (prefer highest measured rate across entries)
             if 'Throughput' in name:
                 items_per_second = bench.get('items_per_second', 0)
-                metrics['throughput_jobs_per_sec'] = items_per_second
+                if items_per_second > metrics.get('throughput_jobs_per_sec', 0):
+                    metrics['throughput_jobs_per_sec'] = items_per_second
 
-            # Latency 계산
-            if 'TaskSubmission' in name:
+            # Latency calculation (prefer single-worker submission latency)
+            if ('TaskSubmission' in name or 'EmptyJobSubmission' in name) and 'latency_us' not in metrics:
                 cpu_time = bench.get('cpu_time', 0)  # nanoseconds
                 metrics['latency_us'] = cpu_time / 1000.0
 

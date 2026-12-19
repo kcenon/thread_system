@@ -10,6 +10,8 @@
 
 #if defined(__x86_64__) || defined(_M_X64)
 #include <immintrin.h>
+#elif defined(_MSC_VER) && defined(_M_ARM64)
+#include <intrin.h>
 #endif
 
 namespace kcenon::thread::detail {
@@ -17,13 +19,17 @@ namespace kcenon::thread::detail {
 namespace {
 
 // Exponential backoff for CAS retry loops.
-// Phase 1 (retry < 16): CPU pause (x86) or yield (other architectures)
+// Phase 1 (retry < 16): CPU pause/yield hint
 // Phase 2 (retry < 64): thread yield to let other threads progress
 // Phase 3 (retry >= 64): short sleep with exponential increase (capped at ~1ms)
 inline void backoff(int retry) {
     if (retry < 16) {
 #if defined(__x86_64__) || defined(_M_X64)
         _mm_pause();
+#elif defined(_MSC_VER) && defined(_M_ARM64)
+        __yield();
+#elif defined(__aarch64__) || defined(_M_ARM64)
+        asm volatile("yield");
 #else
         std::this_thread::yield();
 #endif
@@ -304,15 +310,18 @@ auto lockfree_job_queue::size() const -> std::size_t {
 void lockfree_job_queue::retire_node(node* n) {
     if (!n) return;
 
-    // The domain keeps the pool alive through the shared_ptr, so the node
-    // can be returned to it even if the queue is destroyed before the node is
-    // reclaimed. A function pointer and a shared_ptr copy need no allocation.
-    safe_hazard_pointer_domain::instance().retire(
+    // Pin pool_ once per live thread in the hazard domain's thread cache so
+    // per-dequeue retire calls avoid shared_ptr reference-count bouncing.
+    safe_hazard_pointer_domain::instance().retire_pinned(
         n,
         [](void* object, void* context) {
             static_cast<node_pool*>(context)->release(static_cast<node*>(object));
         },
-        pool_);
+        pool_.get(),
+        [](void* arg) -> std::shared_ptr<void> {
+            return *static_cast<const std::shared_ptr<node_pool>*>(arg);
+        },
+        &pool_);
 }
 
 }  // namespace kcenon::thread::detail

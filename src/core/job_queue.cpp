@@ -4,6 +4,8 @@
 
 #include <kcenon/thread/core/job_queue.h>
 
+#include <algorithm>
+
 /**
  * @file job_queue.cpp
  * @brief Implementation of thread-safe FIFO job queue for thread system.
@@ -80,6 +82,32 @@ namespace kcenon::thread
 	 */
 	auto job_queue::set_notify(bool notify) -> void { notify_.store(notify); }
 
+	auto job_queue::try_acquire_spinner(std::size_t max_spinners) noexcept -> bool
+	{
+		if (max_spinners == 0)
+		{
+			return false;
+		}
+
+		std::size_t current = active_spinners_.load(std::memory_order_relaxed);
+		while (current < max_spinners)
+		{
+			if (active_spinners_.compare_exchange_weak(
+			        current, current + 1,
+			        std::memory_order_acq_rel,
+			        std::memory_order_relaxed))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	auto job_queue::release_spinner() noexcept -> void
+	{
+		active_spinners_.fetch_sub(1, std::memory_order_seq_cst);
+	}
+
 	/**
 	 * @brief Adds a single job to the back of the queue.
 	 * 
@@ -116,21 +144,35 @@ namespace kcenon::thread
 			return common::error_info{static_cast<int>(error_code::invalid_argument), "cannot enqueue null job", "thread_system"};
 		}
 
-		// Critical section: modify queue with proper synchronization
-		std::scoped_lock<std::mutex> lock(mutex_);
-
-		// Check size limit if bounded
-		if (max_size_.has_value() && queue_.size() >= max_size_.value())
+		bool should_notify = false;
 		{
-			return common::error_info{static_cast<int>(error_code::queue_full), "Job queue is full", "thread_system"};
+			// Critical section: modify queue with proper synchronization
+			std::scoped_lock<std::mutex> lock(mutex_);
+
+			// Check size limit if bounded
+			if (max_size_.has_value() && queue_.size() >= max_size_.value())
+			{
+				return common::error_info{static_cast<int>(error_code::queue_full), "Job queue is full", "thread_system"};
+			}
+
+			// Move job into queue (efficient transfer of ownership)
+			queue_.push_back(std::move(value));
+			const auto qsize = queue_.size();
+			if (notify_.load(std::memory_order_relaxed) && waiters_ > 0)
+			{
+				atomic_size_.store(qsize, std::memory_order_seq_cst);
+				constexpr std::size_t kBatchDrainUnit = 8;
+				const std::size_t spinners = active_spinners_.load(std::memory_order_seq_cst);
+				should_notify = (spinners == 0 || qsize > spinners * kBatchDrainUnit);
+			}
+			else
+			{
+				atomic_size_.store(qsize, std::memory_order_release);
+			}
 		}
 
-		// Move job into queue (efficient transfer of ownership)
-		queue_.push_back(std::move(value));
-		atomic_size_.fetch_add(1, std::memory_order_relaxed);
-
-		// Conditionally notify waiting consumers
-		if (notify_)
+		// Conditionally notify waiting consumers outside the lock
+		if (should_notify)
 		{
 			condition_.notify_one();  // Wake exactly one waiting thread
 		}
@@ -159,10 +201,24 @@ namespace kcenon::thread
 			return common::error_info{static_cast<int>(error_code::invalid_argument), "cannot enqueue null job", "thread_system"};
 		}
 
-		std::scoped_lock<std::mutex> lock(mutex_);
-		queue_.push_back(std::move(value));
-		atomic_size_.fetch_add(1, std::memory_order_relaxed);
-		if (notify_)
+		bool should_notify = false;
+		{
+			std::scoped_lock<std::mutex> lock(mutex_);
+			queue_.push_back(std::move(value));
+			const auto qsize = queue_.size();
+			if (notify_.load(std::memory_order_relaxed) && waiters_ > 0)
+			{
+				atomic_size_.store(qsize, std::memory_order_seq_cst);
+				constexpr std::size_t kBatchDrainUnit = 8;
+				const std::size_t spinners = active_spinners_.load(std::memory_order_seq_cst);
+				should_notify = (spinners == 0 || qsize > spinners * kBatchDrainUnit);
+			}
+			else
+			{
+				atomic_size_.store(qsize, std::memory_order_release);
+			}
+		}
+		if (should_notify)
 		{
 			condition_.notify_one();
 		}
@@ -214,31 +270,64 @@ namespace kcenon::thread
 			}
 		}
 
-		// Critical section: add entire batch with single lock acquisition
-		std::scoped_lock<std::mutex> lock(mutex_);
-
-		// Check size limit if bounded
-		if (max_size_.has_value())
+		std::size_t waiters_to_notify = 0;
+		std::size_t total_qsize = 0;
+		std::size_t active_spinners = 0;
+		const std::size_t batch_size = jobs.size();
 		{
-			std::size_t available_space = max_size_.value() - queue_.size();
-			if (jobs.size() > available_space)
+			// Critical section: add entire batch with single lock acquisition
+			std::scoped_lock<std::mutex> lock(mutex_);
+
+			// Check size limit if bounded
+			if (max_size_.has_value())
 			{
-				return common::error_info{static_cast<int>(error_code::queue_full),
-					"Job queue cannot fit entire batch", "thread_system"};
+				std::size_t available_space = max_size_.value() - queue_.size();
+				if (batch_size > available_space)
+				{
+					return common::error_info{static_cast<int>(error_code::queue_full),
+						"Job queue cannot fit entire batch", "thread_system"};
+				}
+			}
+
+			// Move all jobs into queue efficiently
+			for (auto& job : jobs)
+			{
+				queue_.push_back(std::move(job));
+			}
+			total_qsize = queue_.size();
+
+			if (notify_.load(std::memory_order_relaxed) && waiters_ > 0)
+			{
+				atomic_size_.store(total_qsize, std::memory_order_seq_cst);
+				waiters_to_notify = waiters_;
+				active_spinners = active_spinners_.load(std::memory_order_seq_cst);
+			}
+			else
+			{
+				atomic_size_.store(total_qsize, std::memory_order_release);
 			}
 		}
 
-		// Move all jobs into queue efficiently
-		for (auto& job : jobs)
+		// Wake only as many waiting workers as proportional to queue depth
+		if (waiters_to_notify > 0)
 		{
-			queue_.push_back(std::move(job));
-		}
-		atomic_size_.fetch_add(jobs.size(), std::memory_order_relaxed);
+			constexpr std::size_t kBatchDrainUnit = 8;
+			const std::size_t desired_workers = (total_qsize + kBatchDrainUnit - 1) / kBatchDrainUnit;
+			const std::size_t to_wake = (desired_workers > active_spinners)
+				? std::min(waiters_to_notify, desired_workers - active_spinners)
+				: 0;
 
-		// Single notification for entire batch (performance optimization)
-		if (notify_)
-		{
-			condition_.notify_one();  // Wake one thread to process batch
+			if (to_wake >= waiters_to_notify && waiters_to_notify > 1)
+			{
+				condition_.notify_all();
+			}
+			else
+			{
+				for (std::size_t i = 0; i < to_wake; ++i)
+				{
+					condition_.notify_one();
+				}
+			}
 		}
 
 		return common::ok();
@@ -282,7 +371,17 @@ namespace kcenon::thread
 		std::unique_lock<std::mutex> lock(mutex_);
 
 		// Block until job available OR queue stopped
-		condition_.wait(lock, [this]() { return !queue_.empty() || stop_.load(); });
+		if (queue_.empty() && !stop_.load())
+		{
+			struct waiter_guard
+			{
+				std::size_t& count;
+				~waiter_guard() { --count; }
+			};
+			++waiters_;
+			waiter_guard guard{waiters_};
+			condition_.wait(lock, [this]() { return !queue_.empty() || stop_.load(); });
+		}
 
 		// CRITICAL: Re-check queue state while still holding lock
 		// This prevents race with clear() that could empty the queue
@@ -298,7 +397,7 @@ namespace kcenon::thread
 		// 2. We just verified !queue_.empty() above
 		auto value = std::move(queue_.front());
 		queue_.pop_front();
-		atomic_size_.fetch_sub(1, std::memory_order_relaxed);
+		atomic_size_.store(queue_.size(), std::memory_order_release);
 
 		return value;  // Return moved job (caller takes ownership)
 	}
@@ -326,10 +425,15 @@ namespace kcenon::thread
 	 */
 	auto job_queue::try_dequeue() -> common::Result<std::unique_ptr<job>>
 	{
-		// Early validation: check if queue is stopped
-		if (stop_.load())
+		// Early validation: check if queue is stopped or lock-free empty
+		if (stop_.load(std::memory_order_acquire))
 		{
 			return common::error_info{static_cast<int>(error_code::queue_stopped), "Job queue is stopped", "thread_system"};
+		}
+
+		if (atomic_size_.load(std::memory_order_acquire) == 0)
+		{
+			return common::error_info{static_cast<int>(error_code::queue_empty), "there are no jobs to dequeue", "thread_system"};
 		}
 
 		// Critical section: check and potentially extract job
@@ -344,7 +448,7 @@ namespace kcenon::thread
 		// Efficiently extract first job from queue
 		auto value = std::move(queue_.front());
 		queue_.pop_front();
-		atomic_size_.fetch_sub(1, std::memory_order_relaxed);
+		atomic_size_.store(queue_.size(), std::memory_order_release);
 
 		return value;  // Return moved job (caller takes ownership)
 	}
@@ -384,7 +488,7 @@ namespace kcenon::thread
 
 			// Efficient O(1) transfer of all jobs
 			std::swap(queue_, all_items);
-			atomic_size_.store(0, std::memory_order_relaxed);
+			atomic_size_.store(0, std::memory_order_release);
 
 			// Wake all waiting threads since queue is now empty
 			condition_.notify_all();
@@ -428,6 +532,10 @@ namespace kcenon::thread
 		-> std::deque<std::unique_ptr<job>>
 	{
 		std::deque<std::unique_ptr<job>> batch_items;
+		if (max_count == 0)
+		{
+			return batch_items;
+		}
 		{
 			// Critical section: atomically extract up to max_count jobs
 			std::scoped_lock<std::mutex> lock(mutex_);
@@ -439,17 +547,39 @@ namespace kcenon::thread
 				batch_items.push_back(std::move(queue_.front()));
 				queue_.pop_front();
 			}
-			atomic_size_.fetch_sub(count, std::memory_order_relaxed);
-
-			// Only notify if queue is now empty (to wake waiting workers)
-			// If jobs remain, other workers can continue dequeuing without wakeup overhead
-			if (queue_.empty())
+			if (count > 0)
 			{
-				condition_.notify_all();
+				atomic_size_.store(queue_.size(), std::memory_order_release);
 			}
 		}
 
 		return batch_items;  // Return extracted batch
+	}
+
+	auto job_queue::dequeue_batch_into(std::vector<std::unique_ptr<job>>& out, std::size_t max_count)
+		-> std::size_t
+	{
+		if (max_count == 0 ||
+		    stop_.load(std::memory_order_acquire) ||
+		    atomic_size_.load(std::memory_order_seq_cst) == 0)
+		{
+			return 0;
+		}
+
+		std::scoped_lock<std::mutex> lock(mutex_);
+		if (queue_.empty())
+		{
+			return 0;
+		}
+
+		const std::size_t count = std::min(max_count, queue_.size());
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			out.push_back(std::move(queue_.front()));
+			queue_.pop_front();
+		}
+		atomic_size_.store(queue_.size(), std::memory_order_release);
+		return count;
 	}
 
 	/**
@@ -470,15 +600,22 @@ namespace kcenon::thread
 	 */
 	auto job_queue::clear(void) -> void
 	{
-		// Critical section: atomically clear all jobs
-		std::scoped_lock<std::mutex> lock(mutex_);
+		bool has_waiters = false;
+		{
+			// Critical section: atomically clear all jobs
+			std::scoped_lock<std::mutex> lock(mutex_);
 
-		// Destroy all jobs in queue
-		queue_.clear();
-		atomic_size_.store(0, std::memory_order_relaxed);
+			// Destroy all jobs in queue
+			queue_.clear();
+			atomic_size_.store(0, std::memory_order_release);
+			has_waiters = (waiters_ > 0);
+		}
 
-		// Wake all waiting threads since queue is now empty
-		condition_.notify_all();
+		// Wake waiting threads outside the lock if any
+		if (has_waiters)
+		{
+			condition_.notify_all();
+		}
 	}
 
 	/**
@@ -495,7 +632,7 @@ namespace kcenon::thread
 	 */
 	auto job_queue::empty(void) const -> bool
 	{
-		return atomic_size_.load(std::memory_order_relaxed) == 0;
+		return atomic_size_.load(std::memory_order_seq_cst) == 0;
 	}
 
 	/**
@@ -519,13 +656,15 @@ namespace kcenon::thread
 	 */
 	auto job_queue::stop(void) -> void
 	{
-		// Critical section: set stop flag and notify waiters
-		std::scoped_lock<std::mutex> lock(mutex_);
+		{
+			// Critical section: set stop flag under mutex
+			std::scoped_lock<std::mutex> lock(mutex_);
 
-		// Prevent new jobs from being added
-		stop_.store(true);
+			// Prevent new jobs from being added
+			stop_.store(true);
+		}
 
-		// Wake all threads waiting in dequeue()
+		// Wake all threads waiting in dequeue() outside the lock
 		condition_.notify_all();
 	}
 
