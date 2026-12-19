@@ -14,7 +14,11 @@
 #include <kcenon/thread/core/thread_worker.h>
 #include <kcenon/thread/core/callback_job.h>
 #include <atomic>
+#include <chrono>
+#include <condition_variable>
+#include <cstdint>
 #include <memory>
+#include <mutex>
 #include <vector>
 
 using namespace kcenon::thread;
@@ -137,28 +141,42 @@ static void BM_ScalingEfficiency(benchmark::State& state) {
     pool->start();
     
     std::atomic<size_t> jobs_completed{0};
+    std::mutex done_mutex;
+    std::condition_variable done_cv;
     
     for (auto _ : state) {
         state.PauseTiming();
-        jobs_completed = 0;
+        jobs_completed.store(0, std::memory_order_relaxed);
         
-        // Submit all jobs
+        // Pre-allocate batch outside timed region without launching work prematurely
+        std::vector<std::unique_ptr<job>> batch;
+        batch.reserve(total_jobs);
         for (size_t i = 0; i < total_jobs; ++i) {
-            pool->enqueue(std::make_unique<callback_job>([&jobs_completed]() -> kcenon::common::VoidResult {
-                // Simulate some work
-                volatile int sum = 0;
-                for (int j = 0; j < 1000; ++j) {
-                    sum += j;
-                }
-                jobs_completed.fetch_add(1);
-                return kcenon::common::ok();
-            }));
+            batch.push_back(std::make_unique<callback_job>(
+                [&jobs_completed, &done_mutex, &done_cv, total_jobs]() -> kcenon::common::VoidResult {
+                    // Deterministic register-bound work
+                    std::uint64_t acc = 1;
+                    for (int j = 0; j < 1000; ++j) {
+                        acc = acc * 1664525u + 1013904223u;
+                    }
+                    benchmark::DoNotOptimize(acc);
+                    if (jobs_completed.fetch_add(1, std::memory_order_release) + 1 == total_jobs) {
+                        std::lock_guard<std::mutex> lock(done_mutex);
+                        done_cv.notify_one();
+                    }
+                    return kcenon::common::ok();
+                }));
         }
         state.ResumeTiming();
-        
-        // Wait for completion
-        while (jobs_completed.load() < total_jobs) {
-            std::this_thread::yield();
+
+        (void)pool->enqueue_batch(std::move(batch));
+
+        // Wait for completion without starving worker threads via yield-spinning
+        {
+            std::unique_lock<std::mutex> lock(done_mutex);
+            done_cv.wait(lock, [&jobs_completed, total_jobs]() {
+                return jobs_completed.load(std::memory_order_acquire) >= total_jobs;
+            });
         }
     }
     

@@ -315,14 +315,19 @@ def load_historical_data(data_dir: str) -> dict:
             date = file_path.parent.name  # 디렉토리 이름이 날짜 또는 SHA
 
             # 지표 추출
-            for bench in data.get('benchmarks', []):
-                name = bench.get('name', '')
+            benches = data.get('benchmarks', [])
+            has_median = any(b.get('aggregate_name') == 'median' for b in benches)
+            for bench in benches:
+                agg = bench.get('aggregate_name')
+                if agg in ('stddev', 'cv') or (has_median and agg != 'median'):
+                    continue
+                name = bench.get('run_name') or bench.get('name', '')
 
                 if 'Throughput' in name:
                     throughput = bench.get('items_per_second', 0) / 1_000_000
                     history['throughput'].append(throughput)
 
-                if 'TaskSubmission' in name:
+                if 'TaskSubmission' in name or 'EmptyJobSubmission' in name:
                     latency = bench.get('cpu_time', 0) / 1000.0
                     history['latency'].append(latency)
 
@@ -358,18 +363,24 @@ def load_latest_metrics(data_dir: str) -> dict:
         with open(baseline_file, 'r') as f:
             data = json.load(f)
 
-        for bench in data.get('benchmarks', []):
-            name = bench.get('name', '')
+        benches = data.get('benchmarks', [])
+        has_median = any(b.get('aggregate_name') == 'median' for b in benches)
+        for bench in benches:
+            agg = bench.get('aggregate_name')
+            if agg in ('stddev', 'cv') or (has_median and agg != 'median'):
+                continue
+            name = bench.get('run_name') or bench.get('name', '')
 
             if 'Throughput' in name:
                 tput = bench.get('items_per_second', 0)
-                metrics['throughput_raw'] = tput
-                if tput >= 1_000_000:
-                    metrics['throughput'] = f"{tput/1_000_000:.2f}M jobs/s"
-                else:
-                    metrics['throughput'] = f"{tput/1_000:.0f}K jobs/s"
+                if tput > metrics['throughput_raw']:
+                    metrics['throughput_raw'] = tput
+                    if tput >= 1_000_000:
+                        metrics['throughput'] = f"{tput/1_000_000:.2f}M jobs/s"
+                    else:
+                        metrics['throughput'] = f"{tput/1_000:.0f}K jobs/s"
 
-            if 'TaskSubmission' in name:
+            if ('TaskSubmission' in name or 'EmptyJobSubmission' in name) and metrics['latency_raw'] == 0:
                 lat = bench.get('cpu_time', 0) / 1000.0
                 metrics['latency_raw'] = lat
                 metrics['latency'] = f"{lat:.2f} μs"
