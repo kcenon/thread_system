@@ -120,6 +120,7 @@ namespace kcenon::thread
 
 			// Signal that queue replacement is in progress
 			queue_being_replaced_ = true;
+			queue_replacement_pending_.store(true, std::memory_order_release);
 
 			// Wait for current job to complete
 			// Predicate ensures we don't proceed while a job is executing
@@ -135,6 +136,7 @@ namespace kcenon::thread
 
 			// Clear replacement flag
 			queue_being_replaced_ = false;
+			queue_replacement_pending_.store(false, std::memory_order_release);
 
 			// Notify worker thread that replacement is complete
 			queue_cv_.notify_all();
@@ -328,6 +330,15 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 		return !job_queue_->is_stopped();
 	}
 
+	auto thread_worker::before_start() -> common::VoidResult
+	{
+		if (worker_cancellation_token_.is_cancelled())
+		{
+			worker_cancellation_token_ = cancellation_token::create();
+		}
+		return common::ok();
+	}
+
 	/**
 	 * @brief Executes a single work cycle by processing one job from the queue.
 	 *
@@ -382,89 +393,81 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 	 */
 	auto thread_worker::do_work() -> common::VoidResult
 	{
-		// Acquire lock to safely get queue pointer
-		std::unique_lock<std::mutex> lock(queue_mutex_);
-
-		// Validate that job queue is available for processing
-		if (job_queue_ == nullptr)
+		std::shared_ptr<job_queue> local_queue;
 		{
-			lock.unlock();
-			return common::error_info{static_cast<int>(error_code::resource_allocation_failed), "there is no job_queue", "thread_system"};
+			std::lock_guard<std::mutex> lock(queue_mutex_);
+			if (job_queue_ == nullptr)
+			{
+				return common::error_info{
+					static_cast<int>(error_code::resource_allocation_failed),
+					"there is no job_queue",
+					"thread_system"
+				};
+			}
+			local_queue = job_queue_;
 		}
 
-		// Make a local copy of the queue pointer while holding the lock
-		// The shared_ptr keeps the queue alive even if set_job_queue() replaces it
-		// No need to wait for !queue_being_replaced_ - the local copy is safe to use
-		std::shared_ptr<job_queue> local_queue = job_queue_;
+		constexpr std::size_t kBatchSize = 8;
+		std::deque<std::unique_ptr<job>> batch;
 
-		// Release lock before dequeuing to allow other operations
-		lock.unlock();
-
-		std::unique_ptr<job> current_job;
-
-		// Work-stealing path: try local deque first, then global queue, then steal
-		if (policy_.enable_work_stealing)
+		auto fetch_initial_work = [&]() -> bool
 		{
-			// Step 1: Try local deque (LIFO for cache locality)
-			if (local_deque_)
+			if (policy_.enable_work_stealing)
 			{
-				auto local_result = local_deque_->pop();
-				if (local_result.has_value())
+				if (local_deque_)
 				{
-					current_job = std::unique_ptr<job>(*local_result);
+					auto local_result = local_deque_->pop();
+					if (local_result.has_value())
+					{
+						batch.push_back(std::unique_ptr<job>(*local_result));
+						return true;
+					}
 				}
-			}
 
-			// Step 2: Try global queue
-			if (!current_job)
-			{
-				auto dequeue_result = local_queue->try_dequeue();
-				if (dequeue_result.is_ok())
+				auto dequeued = local_queue->dequeue_batch_limited(kBatchSize);
+				if (!dequeued.empty())
 				{
-					current_job = std::move(dequeue_result.value());
+					batch = std::move(dequeued);
+					return true;
 				}
-			}
 
-			// Step 3: Try to steal from other workers
-			if (!current_job)
-			{
-				current_job = try_steal_work();
-			}
+				auto stolen = try_steal_work();
+				if (stolen)
+				{
+					batch.push_back(std::move(stolen));
+					return true;
+				}
 
-			// No work found - mark as idle and sleep
-			if (!current_job)
-			{
 				is_idle_.store(true, std::memory_order_relaxed);
 				std::this_thread::sleep_for(policy_.idle_sleep_duration);
-				return common::ok();
+				return false;
 			}
-		}
-		else
-		{
-			// Original non-work-stealing path
-			// Hybrid wait strategy: short spin followed by blocking dequeue
-			// This approach provides:
-			// - Sub-ms pickup latency (via spin loop)
-			// - Near-zero idle CPU usage (via blocking dequeue)
-			// - No busy-waiting overhead
+
+			// Try non-blocking batch drain first
+			batch = local_queue->dequeue_batch_limited(kBatchSize);
+			if (!batch.empty())
+			{
+				return true;
+			}
 
 			// Phase 1: Short bounded spin (16 iterations)
-			// Optimized for scenarios where jobs arrive quickly
 			constexpr int spin_count = 16;
 			for (int i = 0; i < spin_count; ++i)
 			{
+				if (local_queue->is_stopped())
+				{
+					return false;
+				}
+
 				auto dequeue_result = local_queue->try_dequeue();
 				if (dequeue_result.is_ok())
 				{
-					// Job found during spin - fast path
-					current_job = std::move(dequeue_result.value());
-					break;
+					batch.push_back(std::move(dequeue_result.value()));
+					return true;
 				}
 
 				// CPU pause hint to reduce contention and power consumption
-				// Different intrinsics per compiler and architecture
 				#if defined(_MSC_VER)
-					// MSVC: Use _mm_pause() for x86/x64, YieldProcessor() for ARM
 					#if defined(_M_IX86) || defined(_M_X64)
 						_mm_pause();
 					#elif defined(_M_ARM) || defined(_M_ARM64)
@@ -473,7 +476,6 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 						std::this_thread::yield();
 					#endif
 				#elif defined(__GNUC__) || defined(__clang__)
-					// GCC/Clang: Use builtin functions
 					#if defined(__x86_64__) || defined(__i386__)
 						__builtin_ia32_pause();
 					#elif defined(__aarch64__) || defined(__arm__)
@@ -486,106 +488,66 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 				#endif
 			}
 
-			// Phase 2: Block on job_queue's condition variable if spin didn't find a job
-			// Uses the queue's blocking dequeue() which waits on its internal CV.
-			// This wakes immediately when a new job is enqueued (via notify_one)
-			// or when the queue is stopped (via notify_all in job_queue::stop).
-			if (!current_job)
+			// Phase 2: Block on job_queue's condition variable
+			is_idle_.store(true, std::memory_order_relaxed);
+			auto dequeue_result = local_queue->dequeue();
+			if (dequeue_result.is_ok())
 			{
-				is_idle_.store(true, std::memory_order_relaxed);
-
-				// Blocking dequeue: waits on job_queue's condition_variable
-				// Wakes on: enqueue() notify_one, or stop() notify_all
-				auto dequeue_result = local_queue->dequeue();
-				if (dequeue_result.is_ok())
-				{
-					current_job = std::move(dequeue_result.value());
-				}
-				else
-				{
-					// Queue is stopped or empty after wake — return to let
-					// should_continue_work() decide whether to exit
-					return common::ok();
-				}
+				batch.push_back(std::move(dequeue_result.value()));
+				return true;
 			}
-		}
 
-		// Validate job pointer
-		if (current_job == nullptr)
+			return false;
+		};
+
+		if (!fetch_initial_work())
 		{
-			return common::error_info{static_cast<int>(error_code::job_invalid), "error executing job: nullptr", "thread_system"};
+			return common::ok();
 		}
 
-		// Capture job info for event tracing (before any state changes)
-		const auto job_id = current_job->get_job_id();
-		const auto job_name_for_event = current_job->get_name();
-		const auto enqueue_time = current_job->get_enqueue_time();
-
-		// Determine whether this job should record diagnostics events.
-		// The sampling counter reduces clock-read overhead by skipping
-		// events for most jobs when sample_rate > 1.
-		const bool should_trace = diagnostics_
-			&& diagnostics_->is_tracing_enabled()
-			&& (++diagnostics_counter_ % diagnostics_sample_rate_ == 0);
-
-		// Record dequeued event if tracing is enabled and sampled
-		if (should_trace)
+		// Transition from idle to busy once for the burst
+		const auto burst_start = std::chrono::steady_clock::now();
 		{
-			diagnostics::job_execution_event dequeued_event;
-			dequeued_event.job_id = job_id;
-			dequeued_event.job_name = job_name_for_event;
-			dequeued_event.type = diagnostics::event_type::dequeued;
-			dequeued_event.timestamp = std::chrono::steady_clock::now();
-			dequeued_event.system_timestamp = std::chrono::system_clock::now();
-			dequeued_event.thread_id = std::this_thread::get_id();
-			dequeued_event.worker_id = worker_id_;
-			dequeued_event.wait_time = std::chrono::duration_cast<std::chrono::nanoseconds>(
-				dequeued_event.timestamp - enqueue_time);
-			diagnostics_->record_event(dequeued_event);
+			const auto state_since = get_state_since();
+			if (is_idle_.load(std::memory_order_relaxed))
+			{
+				const auto idle_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(
+					burst_start - state_since);
+				total_idle_time_ns_.fetch_add(
+					static_cast<std::uint64_t>(idle_duration.count()),
+					std::memory_order_relaxed);
+			}
+			is_idle_.store(false, std::memory_order_relaxed);
+			state_since_rep_.store(burst_start.time_since_epoch().count(), std::memory_order_release);
+			current_job_start_time_ = burst_start;
 		}
 
-		// Update idle time statistics before transitioning to busy state
-		auto now = std::chrono::steady_clock::now();
-		auto state_since = get_state_since();
-		if (is_idle_.load(std::memory_order_relaxed))
+		// Ensure busy time and idle state transition run on every exit path
+		struct burst_state_guard
 		{
-			auto idle_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(now - state_since);
-			total_idle_time_ns_.fetch_add(
-				static_cast<std::uint64_t>(idle_duration.count()),
-				std::memory_order_relaxed
-			);
-		}
+			thread_worker& worker;
+			std::chrono::steady_clock::time_point start;
 
-		// Mark worker as busy and update state timestamp
-		is_idle_.store(false, std::memory_order_relaxed);
-		state_since_rep_.store(now.time_since_epoch().count(), std::memory_order_release);
-		current_job_start_time_ = now;
+			~burst_state_guard()
+			{
+				const auto end_now = std::chrono::steady_clock::now();
+				const auto busy_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(
+					end_now - start);
+				worker.total_busy_time_ns_.fetch_add(
+					static_cast<std::uint64_t>(busy_duration.count()),
+					std::memory_order_relaxed);
+				worker.is_idle_.store(true, std::memory_order_relaxed);
+				worker.state_since_rep_.store(
+					end_now.time_since_epoch().count(), std::memory_order_release);
+			}
+		} burst_guard{*this, burst_start};
 
-		// Initialize timing measurement if performance monitoring is enabled
-		std::optional<std::chrono::time_point<std::chrono::high_resolution_clock>>
-			started_time_point = std::nullopt;
-		if (use_time_tag_)
-		{
-			started_time_point = std::chrono::high_resolution_clock::now();
-		}
-
-		// Associate the job with its source queue for potential re-submission
-		// Use local_queue to avoid race with set_job_queue()
-		current_job->set_job_queue(local_queue);
-
-		// Set cancellation token on the job for cooperative cancellation
-		// This allows the job to check if it should cancel during execution
-		current_job->set_cancellation_token(worker_cancellation_token_);
-
-		// Track currently executing job atomically for on_stop_requested()
-		// Use release ordering to ensure job state is visible to cancellation thread
-		current_job_.store(current_job.get(), std::memory_order_release);
+		const bool log_debug = context_.is_logging_enabled(common::interfaces::log_level::debug);
+		const bool has_monitoring = (context_.monitoring() != nullptr);
+		std::optional<common::VoidResult> last_error;
 
 		// Clears current_job_ and destroys the job under queue_mutex_ on every
-		// exit path, including stack unwinding. Without this, an exception
-		// thrown after the store above would destroy the job outside the mutex
-		// and leave current_job_ pointing at it for on_stop_requested() to
-		// dereference (Issue #771, same race as Issue #225).
+		// exit path, including stack unwinding (Issue #225/#771).
 		struct current_job_guard
 		{
 			thread_worker& worker;
@@ -604,169 +566,247 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 				worker.current_job_.store(nullptr, std::memory_order_release);
 
 				// Destroy the job while holding the mutex: on_stop_requested()
-				// takes the same mutex before it reads current_job_.
+				// takes the same mutex before reading current_job_.
 				owned_job.reset();
 
-				// Wake a set_job_queue() call that waits for the job to finish.
-				// The lock is held to avoid a lost wakeup.
-				worker.queue_cv_.notify_all();
+				// Only wake set_job_queue() when a replacement is waiting.
+				if (worker.queue_being_replaced_)
+				{
+					worker.queue_cv_.notify_all();
+				}
 			}
 
 			~current_job_guard() { release(); }
-		} job_guard{*this, current_job};
+		};
 
-		// Record started event if tracing is enabled and sampled
-		if (should_trace)
+		while (!batch.empty())
 		{
-			diagnostics::job_execution_event started_event;
-			started_event.job_id = job_id;
-			started_event.job_name = job_name_for_event;
-			started_event.type = diagnostics::event_type::started;
-			started_event.timestamp = std::chrono::steady_clock::now();
-			started_event.system_timestamp = std::chrono::system_clock::now();
-			started_event.thread_id = std::this_thread::get_id();
-			started_event.worker_id = worker_id_;
-			started_event.wait_time = std::chrono::duration_cast<std::chrono::nanoseconds>(
-				started_event.timestamp - enqueue_time);
-			diagnostics_->record_event(started_event);
-		}
-
-		// Execute the job's work method and capture the result
-		// A job that throws is reported as a failed job instead of unwinding
-		// through the worker: the cleanup and accounting below must run for
-		// every job, and a type that does not derive from std::exception would
-		// otherwise leave the thread function and terminate the process.
-		auto work_result = [&current_job]() -> common::VoidResult
-		{
-			try
+			for (auto& current_job : batch)
 			{
-				return current_job->do_work();
+				if (current_job == nullptr)
+				{
+					if (!last_error.has_value())
+					{
+						last_error = common::error_info{
+							static_cast<int>(error_code::job_invalid),
+							"error executing job: nullptr",
+							"thread_system"
+						};
+					}
+					continue;
+				}
+
+				const bool should_trace = diagnostics_
+					&& diagnostics_->is_tracing_enabled()
+					&& (++diagnostics_counter_ % diagnostics_sample_rate_ == 0);
+				const bool need_timing = use_time_tag_ || should_trace;
+
+				std::uint64_t job_id = 0;
+				std::chrono::steady_clock::time_point enqueue_time;
+				std::string job_name;
+				if (should_trace || log_debug)
+				{
+					job_name = current_job->get_name();
+				}
+
+				if (should_trace)
+				{
+					job_id = current_job->get_job_id();
+					enqueue_time = current_job->get_enqueue_time();
+
+					diagnostics::job_execution_event dequeued_event;
+					dequeued_event.job_id = job_id;
+					dequeued_event.job_name = job_name;
+					dequeued_event.type = diagnostics::event_type::dequeued;
+					dequeued_event.timestamp = std::chrono::steady_clock::now();
+					dequeued_event.system_timestamp = std::chrono::system_clock::now();
+					dequeued_event.thread_id = std::this_thread::get_id();
+					dequeued_event.worker_id = worker_id_;
+					dequeued_event.wait_time = std::chrono::duration_cast<std::chrono::nanoseconds>(
+						dequeued_event.timestamp - enqueue_time);
+					diagnostics_->record_event(dequeued_event);
+				}
+
+				std::chrono::steady_clock::time_point job_start;
+				if (need_timing)
+				{
+					job_start = std::chrono::steady_clock::now();
+					current_job_start_time_ = job_start;
+				}
+
+				// Associate the job with its source queue for potential re-submission
+				current_job->set_job_queue(local_queue);
+
+				// Preserve explicit user cancellation tokens; attach worker token only if none set.
+				if (!current_job->has_cancellation_token())
+				{
+					current_job->set_cancellation_token(worker_cancellation_token_);
+				}
+
+				// Track currently executing job atomically for on_stop_requested()
+				current_job_.store(current_job.get(), std::memory_order_release);
+				current_job_guard job_guard{*this, current_job};
+
+				if (should_trace)
+				{
+					diagnostics::job_execution_event started_event;
+					started_event.job_id = job_id;
+					started_event.job_name = job_name;
+					started_event.type = diagnostics::event_type::started;
+					started_event.timestamp = job_start;
+					started_event.system_timestamp = std::chrono::system_clock::now();
+					started_event.thread_id = std::this_thread::get_id();
+					started_event.worker_id = worker_id_;
+					started_event.wait_time = std::chrono::duration_cast<std::chrono::nanoseconds>(
+						job_start - enqueue_time);
+					diagnostics_->record_event(started_event);
+				}
+
+				auto work_result = [&current_job]() -> common::VoidResult
+				{
+					try
+					{
+						return current_job->do_work();
+					}
+					catch (const std::exception& e)
+					{
+						return common::error_info{
+							static_cast<int>(error_code::job_execution_failed),
+							formatter::format("unhandled exception: {}", e.what()),
+							"thread_system"
+						};
+					}
+					catch (...)
+					{
+						return common::error_info{
+							static_cast<int>(error_code::job_execution_failed),
+							"unhandled exception of unknown type",
+							"thread_system"
+						};
+					}
+				}();
+
+				std::uint64_t execution_duration_ns = 0;
+				std::chrono::steady_clock::time_point job_end;
+				if (need_timing)
+				{
+					job_end = std::chrono::steady_clock::now();
+					execution_duration_ns = static_cast<std::uint64_t>(
+						std::chrono::duration_cast<std::chrono::nanoseconds>(
+							job_end - job_start).count());
+				}
+
+				job_guard.release();
+
+				if (work_result.is_err())
+				{
+					jobs_failed_.fetch_add(1, std::memory_order_relaxed);
+
+					if (should_trace)
+					{
+						diagnostics::job_execution_event failed_event;
+						failed_event.job_id = job_id;
+						failed_event.job_name = job_name;
+						failed_event.type = diagnostics::event_type::failed;
+						failed_event.timestamp = job_end;
+						failed_event.system_timestamp = std::chrono::system_clock::now();
+						failed_event.thread_id = std::this_thread::get_id();
+						failed_event.worker_id = worker_id_;
+						failed_event.wait_time = std::chrono::duration_cast<std::chrono::nanoseconds>(
+							job_start - enqueue_time);
+						failed_event.execution_time = std::chrono::nanoseconds(execution_duration_ns);
+						failed_event.error_code = work_result.error().code;
+						failed_event.error_message = work_result.error().message;
+						diagnostics_->record_event(failed_event);
+					}
+
+					if (metrics_)
+					{
+						metrics_->record_execution(0, false);
+					}
+
+					last_error = common::error_info{
+						static_cast<int>(error_code::job_execution_failed),
+						formatter::format("error executing job: {}", work_result.error().message),
+						"thread_system"
+					};
+					continue;
+				}
+
+				jobs_completed_.fetch_add(1, std::memory_order_relaxed);
+
+				if (should_trace)
+				{
+					diagnostics::job_execution_event completed_event;
+					completed_event.job_id = job_id;
+					completed_event.job_name = job_name;
+					completed_event.type = diagnostics::event_type::completed;
+					completed_event.timestamp = job_end;
+					completed_event.system_timestamp = std::chrono::system_clock::now();
+					completed_event.thread_id = std::this_thread::get_id();
+					completed_event.worker_id = worker_id_;
+					completed_event.wait_time = std::chrono::duration_cast<std::chrono::nanoseconds>(
+						job_start - enqueue_time);
+					completed_event.execution_time = std::chrono::nanoseconds(execution_duration_ns);
+					diagnostics_->record_event(completed_event);
+				}
+
+				if (log_debug)
+				{
+					if (!use_time_tag_)
+					{
+						context_.log(common::interfaces::log_level::debug,
+						            formatter::format("job executed successfully: {} on thread_worker",
+						                            job_name));
+					}
+					else
+					{
+						context_.log(common::interfaces::log_level::debug,
+						            formatter::format("job executed successfully: {} on thread_worker ({}ns)",
+						                            job_name, execution_duration_ns));
+					}
+				}
+
+				if (use_time_tag_ && has_monitoring)
+				{
+					common::interfaces::worker_metrics wmetrics(worker_id_);
+					wmetrics.jobs_processed.value = 1;
+					wmetrics.total_processing_time_ns.value = static_cast<double>(execution_duration_ns);
+					context_.update_worker_metrics(worker_id_, wmetrics);
+				}
+
+				if (metrics_)
+				{
+					metrics_->record_execution(execution_duration_ns, true);
+				}
 			}
-			catch (const std::exception& e)
+
+			batch.clear();
+
+			if (last_error.has_value() ||
+			    local_queue->is_stopped() ||
+			    queue_replacement_pending_.load(std::memory_order_acquire) ||
+			    worker_cancellation_token_.is_cancelled())
 			{
-				return common::error_info{static_cast<int>(error_code::job_execution_failed),
-					formatter::format("unhandled exception: {}", e.what()), "thread_system"};
+				break;
 			}
-			catch (...)
+
+			if (policy_.enable_work_stealing && local_deque_)
 			{
-				return common::error_info{static_cast<int>(error_code::job_execution_failed),
-					"unhandled exception of unknown type", "thread_system"};
-			}
-		}();
-		std::uint64_t execution_duration_ns = 0;
-		if (started_time_point.has_value())
-		{
-			auto end_time = std::chrono::high_resolution_clock::now();
-			execution_duration_ns = static_cast<std::uint64_t>(
-				std::chrono::duration_cast<std::chrono::nanoseconds>(
-					end_time - started_time_point.value()).count());
-		}
-
-		// Capture job name before clearing (for logging after job destruction)
-		std::string job_name = current_job->get_name();
-
-		// Clear current job tracking and destroy job under mutex protection
-		// This prevents race condition with on_stop_requested() (Issue #225)
-		// The mutex ensures job is not accessed while being destroyed
-		job_guard.release();
-
-		// Update busy time and state transition for diagnostics
-		{
-			auto end_now = std::chrono::steady_clock::now();
-			auto busy_duration = std::chrono::duration_cast<std::chrono::nanoseconds>(
-				end_now - current_job_start_time_
-			);
-			total_busy_time_ns_.fetch_add(
-				static_cast<std::uint64_t>(busy_duration.count()),
-				std::memory_order_relaxed
-			);
-			// Transition back to idle state
-			is_idle_.store(true, std::memory_order_relaxed);
-			state_since_rep_.store(end_now.time_since_epoch().count(), std::memory_order_release);
-		}
-
-		if (work_result.is_err())
-		{
-			// Increment failed job counter
-			jobs_failed_.fetch_add(1, std::memory_order_relaxed);
-
-			// Record failed event if tracing is enabled and sampled
-			if (should_trace)
-			{
-				diagnostics::job_execution_event failed_event;
-				failed_event.job_id = job_id;
-				failed_event.job_name = job_name_for_event;
-				failed_event.type = diagnostics::event_type::failed;
-				failed_event.timestamp = std::chrono::steady_clock::now();
-				failed_event.system_timestamp = std::chrono::system_clock::now();
-				failed_event.thread_id = std::this_thread::get_id();
-				failed_event.worker_id = worker_id_;
-				failed_event.wait_time = std::chrono::duration_cast<std::chrono::nanoseconds>(
-					current_job_start_time_ - enqueue_time);
-				failed_event.execution_time = std::chrono::nanoseconds(execution_duration_ns);
-				failed_event.error_code = work_result.error().code;
-				failed_event.error_message = work_result.error().message;
-				diagnostics_->record_event(failed_event);
+				auto local_result = local_deque_->pop();
+				if (local_result.has_value())
+				{
+					batch.push_back(std::unique_ptr<job>(*local_result));
+					continue;
+				}
 			}
 
-			if (metrics_)
-			{
-				metrics_->record_execution(0, false);
-			}
-			return common::error_info{static_cast<int>(error_code::job_execution_failed),
-				formatter::format("error executing job: {}", work_result.error().message), "thread_system"};
+			batch = local_queue->dequeue_batch_limited(kBatchSize);
 		}
 
-		// Increment completed job counter
-		jobs_completed_.fetch_add(1, std::memory_order_relaxed);
-
-		// Record completed event if tracing is enabled and sampled
-		if (should_trace)
+		if (last_error.has_value())
 		{
-			diagnostics::job_execution_event completed_event;
-			completed_event.job_id = job_id;
-			completed_event.job_name = job_name_for_event;
-			completed_event.type = diagnostics::event_type::completed;
-			completed_event.timestamp = std::chrono::steady_clock::now();
-			completed_event.system_timestamp = std::chrono::system_clock::now();
-			completed_event.thread_id = std::this_thread::get_id();
-			completed_event.worker_id = worker_id_;
-			completed_event.wait_time = std::chrono::duration_cast<std::chrono::nanoseconds>(
-				current_job_start_time_ - enqueue_time);
-			completed_event.execution_time = std::chrono::nanoseconds(execution_duration_ns);
-			diagnostics_->record_event(completed_event);
-		}
-
-		// Log successful job completion based on timing configuration
-		// Note: Using captured job_name since job is already destroyed
-		if (!started_time_point.has_value())
-		{
-			// Standard logging without timing information
-			context_.log(common::interfaces::log_level::debug,
-			            formatter::format("job executed successfully: {} on thread_worker",
-			                            job_name));
-		}
-		else
-		{
-			// Enhanced logging with execution timing information
-			context_.log(common::interfaces::log_level::debug,
-			            formatter::format("job executed successfully: {} on thread_worker ({}ns)",
-			                            job_name, execution_duration_ns));
-
-			// Update worker metrics if monitoring is available
-			if (context_.monitoring())
-			{
-				common::interfaces::worker_metrics metrics(worker_id_);
-				metrics.jobs_processed.value = 1;
-				metrics.total_processing_time_ns.value = static_cast<double>(execution_duration_ns);
-				// Use proper worker ID instead of thread hash
-				context_.update_worker_metrics(worker_id_, metrics);
-			}
-		}
-
-		if (metrics_)
-		{
-			metrics_->record_execution(execution_duration_ns, true);
+			return last_error.value();
 		}
 
 		return common::ok();
@@ -844,10 +884,12 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 			auto job_token = job_ptr->get_cancellation_token();
 			job_token.cancel();
 
-			// Log cancellation attempt for debugging
-			context_.log(common::interfaces::log_level::debug,
-			            formatter::format("Cancellation requested for job: {} on worker {}",
-			                            job_ptr->get_name(), worker_id_));
+			if (context_.is_logging_enabled(common::interfaces::log_level::debug))
+			{
+				context_.log(common::interfaces::log_level::debug,
+				            formatter::format("Cancellation requested for job: {} on worker {}",
+				                            job_ptr->get_name(), worker_id_));
+			}
 		}
 	}
 

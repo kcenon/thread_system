@@ -69,15 +69,16 @@ namespace kcenon::thread
 	public:
 		/**
 		 * @brief Constructs a new @c thread_worker.
-		 * @param use_time_tag If set to @c true (default), the worker may log or utilize
-		 *                     timestamps/tags when processing jobs.
+		 * @param use_time_tag If set to @c true, the worker measures per-job timing and
+		 *                     logs/reports execution durations. Defaults to @c false for
+		 *                     minimal per-job overhead.
 		 * @param context Optional thread context for logging and monitoring (defaults to empty context).
 		 *
 		 * This flag can be used to measure job durations, implement logging with
 		 * timestamps, or any other time-related features in your job processing.
 		 * The context provides access to logging and monitoring services.
 		 */
-		thread_worker(const bool& use_time_tag = true,
+		thread_worker(const bool& use_time_tag = false,
 		             const thread_context& context = thread_context());
 
 		/**
@@ -253,6 +254,11 @@ namespace kcenon::thread
 		 * otherwise, @c false.
 		 */
 		[[nodiscard]] auto should_continue_work() const -> bool override;
+
+		/**
+		 * @brief Resets cancelled worker token before restarting the thread.
+		 */
+		auto before_start() -> common::VoidResult override;
 
 		/**
 		 * @brief Processes one or more jobs from the queue.
@@ -450,6 +456,11 @@ namespace kcenon::thread
 		 * Protected by queue_mutex_.
 		 */
 		bool queue_being_replaced_{false};
+
+		/**
+		 * @brief Lock-free hint checked by batch drain loop when queue replacement begins.
+		 */
+		std::atomic<bool> queue_replacement_pending_{false};
 
 		/**
 		 * @brief Worker policy configuration.

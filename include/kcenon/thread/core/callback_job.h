@@ -68,6 +68,12 @@ namespace kcenon::thread
 					 const std::string& name = "callback_job");
 
 		/**
+		 * @brief Constructs a new @c callback_job by moving a legacy parameterless callback.
+		 */
+		callback_job(std::function<std::optional<std::string>(void)>&& callback,
+					 const std::string& name = "callback_job");
+
+		/**
 		 * @brief Constructs a new @c callback_job instance with a parameterless callback using modern error handling.
 		 *
 		 * @param callback A function object that performs the job's work.
@@ -75,6 +81,12 @@ namespace kcenon::thread
 		 * @param name     An optional name for this job (default is "callback_job").
 		 */
 		callback_job(const std::function<common::VoidResult(void)>& callback,
+					 const std::string& name = "callback_job");
+
+		/**
+		 * @brief Constructs a new @c callback_job by moving a modern parameterless callback.
+		 */
+		callback_job(std::function<common::VoidResult(void)>&& callback,
 					 const std::string& name = "callback_job");
 
 		/**
@@ -114,6 +126,22 @@ namespace kcenon::thread
 					 const std::string& name = "data_callback_job");
 
 		/**
+		 * @brief Constructs a new @c callback_job by moving a legacy data-based callback.
+		 */
+		callback_job(std::function<std::optional<std::string>(const std::vector<uint8_t>&)>&&
+						 data_callback,
+					 const std::vector<uint8_t>& data,
+					 const std::string& name = "data_callback_job");
+
+		/**
+		 * @brief Constructs a new @c callback_job by moving a legacy data-based callback and data.
+		 */
+		callback_job(std::function<std::optional<std::string>(const std::vector<uint8_t>&)>&&
+						 data_callback,
+					 std::vector<uint8_t>&& data,
+					 const std::string& name = "data_callback_job");
+
+		/**
 		 * @brief Constructs a new @c callback_job instance with a data-based callback using modern error handling.
 		 *
 		 * @param data_callback A function object that performs the job's work, taking a
@@ -127,6 +155,27 @@ namespace kcenon::thread
 						 data_callback,
 					 const std::vector<uint8_t>& data,
 					 const std::string& name = "data_callback_job");
+
+		/**
+		 * @brief Constructs a new @c callback_job by moving a modern data-based callback.
+		 */
+		callback_job(std::function<common::VoidResult(const std::vector<uint8_t>&)>&&
+						 data_callback,
+					 const std::vector<uint8_t>& data,
+					 const std::string& name = "data_callback_job");
+
+		/**
+		 * @brief Constructs a new @c callback_job by moving a modern data-based callback and data.
+		 */
+		callback_job(std::function<common::VoidResult(const std::vector<uint8_t>&)>&&
+						 data_callback,
+					 std::vector<uint8_t>&& data,
+					 const std::string& name = "data_callback_job");
+
+		callback_job(const callback_job&) = delete;
+		auto operator=(const callback_job&) -> callback_job& = delete;
+		callback_job(callback_job&&) noexcept = default;
+		auto operator=(callback_job&&) noexcept -> callback_job& = default;
 
 		/**
 		 * @brief Virtual destructor for proper cleanup in derived classes.
@@ -165,11 +214,5 @@ namespace kcenon::thread
 		 * data-based constructor. If this member is used, @c callback_ should be null.
 		 */
 		std::function<common::VoidResult(const std::vector<uint8_t>&)> data_callback_;
-    
-    /**
-     * @brief Compatibility layer for the old style callbacks.
-     */
-    std::function<std::optional<std::string>(void)> old_callback_;
-    std::function<std::optional<std::string>(const std::vector<uint8_t>&)> old_data_callback_;
 	};
 } // namespace kcenon::thread

@@ -37,6 +37,7 @@
 #include <atomic>
 #include <chrono>
 #include <iostream>
+#include <limits>
 #include <optional>
 #include <condition_variable>
 
@@ -307,14 +308,17 @@ namespace kcenon::thread
 
 	protected:
 		/**
-		 * @brief Interval at which the thread is optionally awakened.
-		 *
-		 * If set, the worker thread can wake periodically (in addition to any other wake
-		 * conditions) to perform tasks at regular intervals.
-		 *
-		 * @note Access to this member must be synchronized using wake_interval_mutex_
+		 * @brief Sentinel representation meaning no wake interval is configured.
 		 */
-		std::optional<std::chrono::milliseconds> wake_interval_;
+		static constexpr std::chrono::milliseconds::rep no_wake_interval_rep =
+			std::numeric_limits<std::chrono::milliseconds::rep>::min();
+
+		/**
+		 * @brief Atomic millisecond count for periodic thread wake-ups.
+		 *
+		 * Equal to @c no_wake_interval_rep when periodic wake-ups are disabled.
+		 */
+		std::atomic<std::chrono::milliseconds::rep> wake_interval_rep_{no_wake_interval_rep};
 
 	private:
 		/**
@@ -333,14 +337,6 @@ namespace kcenon::thread
 		 * will stop automatically to prevent infinite error loops and resource exhaustion.
 		 */
 		static constexpr int max_consecutive_failures = 10;
-
-		/**
-		 * @brief Mutex for synchronizing access to the wake_interval_ member.
-		 *
-		 * This mutex must be acquired when reading or writing wake_interval_ to prevent
-		 * data races between the setter and the worker thread.
-		 */
-		mutable std::mutex wake_interval_mutex_;
 
 		/**
 		 * @brief Lifecycle controller managing thread state and synchronization.

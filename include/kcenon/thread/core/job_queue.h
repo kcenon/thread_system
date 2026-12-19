@@ -413,6 +413,14 @@ namespace kcenon::thread
 		 * Allows empty(), size(), and is_full() to operate without mutex.
 		 */
 		std::atomic<std::size_t> atomic_size_{0};
+
+		/**
+		 * @brief Number of consumer threads currently blocked in dequeue().
+		 *
+		 * Guarded by @c mutex_. Used to avoid condition_variable notifications
+		 * when no consumers are waiting.
+		 */
+		std::size_t waiters_{0};
 	};
 }
 

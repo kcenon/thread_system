@@ -41,6 +41,10 @@ private:
     // Private constructor that takes a state
     explicit cancellation_token(std::shared_ptr<token_state> state)
         : state_(std::move(state)) {}
+
+    // Private constructor for empty/null token (zero allocation)
+    explicit cancellation_token(std::nullptr_t) noexcept
+        : state_(nullptr) {}
     
 public:
     // Default constructor creates a new token
@@ -59,6 +63,22 @@ public:
     static cancellation_token create() {
         return cancellation_token();
     }
+
+    /**
+     * @brief Creates an empty (unallocated) cancellation token
+     * @return An empty cancellation token that is never cancelled
+     */
+    [[nodiscard]] static cancellation_token create_empty() noexcept {
+        return cancellation_token(nullptr);
+    }
+
+    /**
+     * @brief Checks whether this token has no underlying shared state
+     * @return true if empty/unallocated, false otherwise
+     */
+    [[nodiscard]] bool is_empty() const noexcept {
+        return state_ == nullptr;
+    }
     
     /**
      * @brief Creates a linked token that is canceled when any of the parent tokens are canceled
@@ -72,6 +92,9 @@ public:
         auto new_state_weak = std::weak_ptr<token_state>(new_token.state_);
         
         for (const auto& token : tokens) {
+            if (!token.state_) {
+                continue;
+            }
             auto token_copy = token;
             token_copy.register_callback([new_state_weak]() {
                 if (auto state = new_state_weak.lock()) {
@@ -109,6 +132,9 @@ public:
      * @note This method is thread-safe and guarantees callbacks are invoked exactly once.
      */
     void cancel() {
+        if (!state_) {
+            return;
+        }
         std::vector<std::function<void()>> callbacks_to_invoke;
 
         {
@@ -137,7 +163,7 @@ public:
      * @return true if the token has been canceled, false otherwise
      */
     [[nodiscard]] bool is_cancelled() const {
-        return state_->is_cancelled.load(std::memory_order_acquire);
+        return state_ && state_->is_cancelled.load(std::memory_order_acquire);
     }
     
     /**
@@ -165,6 +191,9 @@ public:
      * @note This method is thread-safe and guarantees the callback is called exactly once.
      */
     void register_callback(std::function<void()> callback) {
+        if (!state_) {
+            return;
+        }
         std::unique_lock<std::mutex> lock(state_->callback_mutex);
 
         // Check cancellation state while holding the lock

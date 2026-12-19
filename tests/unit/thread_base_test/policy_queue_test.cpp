@@ -15,6 +15,8 @@
 
 #include <thread>
 #include <atomic>
+#include <chrono>
+#include <latch>
 #include <vector>
 
 using namespace kcenon::thread;
@@ -443,4 +445,54 @@ TEST(TypeAliasTest, LockfreeQueue) {
     policy_lockfree_queue queue;
     auto result = queue.enqueue(std::make_unique<callback_job>([]() -> std::optional<std::string> { return std::nullopt; }));
     ASSERT_TRUE(result.is_ok());
+}
+
+TEST(MutexSyncPolicyRegressionTest, WaiterGatedEnqueueAndStopWakeAllWaiters) {
+    mutex_sync_policy policy;
+    constexpr int num_consumers = 4;
+    constexpr int total_jobs = 400;
+
+    std::atomic<int> completed{0};
+    std::atomic<int> stopped_wakeups{0};
+    std::latch ready(num_consumers);
+
+    std::vector<std::thread> consumers;
+    consumers.reserve(num_consumers);
+    for (int i = 0; i < num_consumers; ++i) {
+        consumers.emplace_back([&]() {
+            ready.count_down();
+            while (true) {
+                auto res = policy.dequeue();
+                if (res.is_err()) {
+                    stopped_wakeups.fetch_add(1, std::memory_order_relaxed);
+                    break;
+                }
+                (void)res.value()->do_work();
+                completed.fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+    }
+
+    ready.wait();
+    // Give consumers a brief window to park on condition_variable (waiters_ > 0)
+    std::this_thread::sleep_for(std::chrono::milliseconds(10));
+
+    for (int i = 0; i < total_jobs; ++i) {
+        auto j = std::make_unique<callback_job>(
+            []() -> std::optional<std::string> { return std::nullopt; });
+        ASSERT_TRUE(policy.enqueue(std::move(j)).is_ok());
+    }
+
+    while (completed.load(std::memory_order_acquire) < total_jobs) {
+        std::this_thread::yield();
+    }
+
+    // Stop must wake all consumers blocked in dequeue() cleanly
+    policy.stop();
+    for (auto& t : consumers) {
+        t.join();
+    }
+
+    EXPECT_EQ(completed.load(), total_jobs);
+    EXPECT_EQ(stopped_wakeups.load(), num_consumers);
 }
