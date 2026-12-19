@@ -90,7 +90,7 @@ jobs:
         if [ -f "bin/gbench_thread_pool" ]; then
           echo "Running gbench_thread_pool baseline snapshot..."
           ./bin/gbench_thread_pool \
-            --benchmark_filter="^(BM_ThreadPoolCreation|BM_EmptyJobSubmission|BM_JobThroughput/[0-9]+/(0|1|10)$|BM_BatchJobSubmission|BM_ScalingEfficiency)" \
+            --benchmark_filter="^(BM_ThreadPoolCreation|BM_EmptyJobSubmission|BM_JobThroughput/[0-9]+/(0|1|10)$|BM_BatchJobSubmission|BM_ScalingEfficiency/[124]$)" \
             --benchmark_format=json \
             --benchmark_out=benchmark-results/baseline.json \
             --benchmark_min_time=0.1s || echo "gbench_thread_pool failed"

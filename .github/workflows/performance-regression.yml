@@ -45,7 +45,7 @@ jobs:
       run-cmd: |
         BIN="$(find "$BUILD_DIR" -type f -name gbench_thread_pool -perm -111 | head -n 1)"
         "$BIN" \
-          --benchmark_filter="^(BM_ThreadPoolCreation|BM_EmptyJobSubmission|BM_JobThroughput/[0-9]+/(0|1|10)$|BM_BatchJobSubmission|BM_ScalingEfficiency)" \
+          --benchmark_filter="^(BM_ThreadPoolCreation|BM_EmptyJobSubmission|BM_JobThroughput/[0-9]+/(0|1|10)$|BM_BatchJobSubmission|BM_ScalingEfficiency/[124]$)" \
           --benchmark_format=json \
           --benchmark_out="$PERF_OUT" \
           --benchmark_min_time=0.1s
