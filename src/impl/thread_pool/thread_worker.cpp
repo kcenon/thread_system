@@ -7,6 +7,7 @@
 
 #include <kcenon/thread/utils/formatter.h>
 
+#include <algorithm>
 #include <thread>
 
 // Platform-specific CPU pause intrinsics
@@ -459,42 +460,73 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 				return true;
 			}
 
-			// Phase 1: Short bounded spin (16 iterations)
-			constexpr int spin_count = 16;
-			for (int i = 0; i < spin_count; ++i)
+			// Phase 1: Bounded spinner pool (caps concurrent spinners per queue to avoid
+			// both futex_wake overhead on fast producer streams and vCPU oversubscription)
+			static const std::size_t max_spinners = std::min<std::size_t>(
+				2, std::max<std::size_t>(1, std::thread::hardware_concurrency() / 2));
+			if (local_queue->try_acquire_spinner(max_spinners))
 			{
-				if (local_queue->is_stopped())
+				struct spinner_guard
 				{
-					return false;
-				}
+					job_queue& queue;
+					bool active{true};
+					auto release() noexcept -> void
+					{
+						if (active)
+						{
+							active = false;
+							queue.release_spinner();
+						}
+					}
+					~spinner_guard() { release(); }
+				} guard{*local_queue};
 
-				auto dequeue_result = local_queue->try_dequeue();
-				if (dequeue_result.is_ok())
+				constexpr int spin_count = 512;
+				for (int i = 0; i < spin_count; ++i)
 				{
-					batch_buffer_.push_back(std::move(dequeue_result.value()));
-					return true;
-				}
+					if (local_queue->is_stopped())
+					{
+						return false;
+					}
 
-				// CPU pause hint to reduce contention and power consumption
-				#if defined(_MSC_VER)
-					#if defined(_M_IX86) || defined(_M_X64)
-						_mm_pause();
-					#elif defined(_M_ARM) || defined(_M_ARM64)
-						__yield();
+					if (!local_queue->empty())
+					{
+						// Release spinner slot before dequeue_batch_into() so Dekker seq_cst
+						// ordering guarantees zero lost wakeups.
+						guard.release();
+						if (local_queue->dequeue_batch_into(batch_buffer_, kBatchSize) > 0)
+						{
+							return true;
+						}
+						if (local_queue->try_acquire_spinner(max_spinners))
+						{
+							guard.active = true;
+							continue;
+						}
+						break;
+					}
+
+					// CPU pause hint to reduce contention and power consumption
+					#if defined(_MSC_VER)
+						#if defined(_M_IX86) || defined(_M_X64)
+							_mm_pause();
+						#elif defined(_M_ARM) || defined(_M_ARM64)
+							__yield();
+						#else
+							std::this_thread::yield();
+						#endif
+					#elif defined(__GNUC__) || defined(__clang__)
+						#if defined(__x86_64__) || defined(__i386__)
+							__builtin_ia32_pause();
+						#elif defined(__aarch64__) || defined(__arm__)
+							__asm__ __volatile__("yield");
+						#else
+							std::this_thread::yield();
+						#endif
 					#else
 						std::this_thread::yield();
 					#endif
-				#elif defined(__GNUC__) || defined(__clang__)
-					#if defined(__x86_64__) || defined(__i386__)
-						__builtin_ia32_pause();
-					#elif defined(__aarch64__) || defined(__arm__)
-						__asm__ __volatile__("yield");
-					#else
-						std::this_thread::yield();
-					#endif
-				#else
-					std::this_thread::yield();
-				#endif
+				}
 			}
 
 			// Phase 2: Block on job_queue's condition variable

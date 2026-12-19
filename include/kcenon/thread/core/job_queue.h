@@ -223,6 +223,18 @@ namespace kcenon::thread
 			-> std::size_t;
 
 		/**
+		 * @brief Attempts to claim a bounded active-spinner slot for this queue.
+		 * @param max_spinners Maximum concurrent spinners allowed for this queue.
+		 * @return @c true if a spinner slot was claimed, @c false otherwise.
+		 */
+		[[nodiscard]] auto try_acquire_spinner(std::size_t max_spinners = 1) noexcept -> bool;
+
+		/**
+		 * @brief Releases a previously claimed active-spinner slot.
+		 */
+		auto release_spinner() noexcept -> void;
+
+		/**
 		 * @brief Removes all jobs currently in the queue without processing them.
 		 *
 		 * This operation is thread-safe and can be used to discard pending jobs,
@@ -432,6 +444,14 @@ namespace kcenon::thread
 		 * when no consumers are waiting.
 		 */
 		std::size_t waiters_{0};
+
+		/**
+		 * @brief Count of worker threads currently spinning on this queue before blocking.
+		 *
+		 * Used with Dekker seq_cst ordering against @c atomic_size_ so producers can
+		 * skip redundant futex wakeups while keeping zero-lost-wakeup guarantees.
+		 */
+		std::atomic<std::size_t> active_spinners_{0};
 	};
 }
 

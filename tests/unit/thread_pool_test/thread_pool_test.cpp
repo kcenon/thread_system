@@ -762,3 +762,79 @@ TEST(thread_pool_test, WakeIntervalAtomicConcurrency)
     writer.join();
     reader.join();
 }
+
+TEST(thread_pool_test, NoLostWakeupWithBoundedSpinner)
+{
+    auto pool = std::make_shared<thread_pool>("spinner_wakeup_test");
+    std::vector<std::unique_ptr<thread_worker>> workers;
+    workers.reserve(8);
+    for (int i = 0; i < 8; ++i)
+    {
+        workers.push_back(std::make_unique<thread_worker>());
+    }
+    ASSERT_TRUE(pool->enqueue_batch(std::move(workers)).is_ok());
+    ASSERT_TRUE(pool->start().is_ok());
+
+    const std::vector<int> delays_us{0, 1, 5, 20, 50};
+    const std::vector<std::size_t> batch_sizes{1, 2, 10, 32};
+
+    std::atomic<std::size_t> completed{0};
+    const std::size_t expected = [&]() {
+        std::size_t total = delays_us.size() * 5;
+        for (const std::size_t bsize : batch_sizes)
+        {
+            total += 3 * bsize;
+        }
+        return total;
+    }();
+
+    std::mutex done_mutex;
+    std::condition_variable done_cv;
+
+    auto record_completion = [&, expected]() -> common::VoidResult {
+        const auto done = completed.fetch_add(1, std::memory_order_acq_rel) + 1;
+        if (done >= expected)
+        {
+            std::lock_guard<std::mutex> lock(done_mutex);
+            done_cv.notify_all();
+        }
+        return common::ok();
+    };
+
+    for (const int delay_us : delays_us)
+    {
+        for (int i = 0; i < 5; ++i)
+        {
+            if (delay_us > 0)
+            {
+                std::this_thread::sleep_for(std::chrono::microseconds(delay_us));
+            }
+            ASSERT_TRUE(pool->enqueue(std::make_unique<callback_job>(record_completion)).is_ok());
+        }
+    }
+
+    for (int round = 0; round < 3; ++round)
+    {
+        for (const std::size_t bsize : batch_sizes)
+        {
+            std::vector<std::unique_ptr<job>> batch;
+            batch.reserve(bsize);
+            for (std::size_t j = 0; j < bsize; ++j)
+            {
+                batch.push_back(std::make_unique<callback_job>(record_completion));
+            }
+            ASSERT_TRUE(pool->enqueue_batch(std::move(batch)).is_ok());
+            std::this_thread::sleep_for(std::chrono::microseconds(25));
+        }
+    }
+
+    {
+        std::unique_lock<std::mutex> lock(done_mutex);
+        const bool finished = done_cv.wait_for(
+            lock, std::chrono::seconds(5),
+            [&]() { return completed.load(std::memory_order_acquire) >= expected; });
+        EXPECT_TRUE(finished) << "Completed " << completed.load() << " of " << expected;
+    }
+
+    EXPECT_TRUE(pool->stop().is_ok());
+}

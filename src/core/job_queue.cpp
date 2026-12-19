@@ -4,6 +4,8 @@
 
 #include <kcenon/thread/core/job_queue.h>
 
+#include <algorithm>
+
 /**
  * @file job_queue.cpp
  * @brief Implementation of thread-safe FIFO job queue for thread system.
@@ -80,6 +82,32 @@ namespace kcenon::thread
 	 */
 	auto job_queue::set_notify(bool notify) -> void { notify_.store(notify); }
 
+	auto job_queue::try_acquire_spinner(std::size_t max_spinners) noexcept -> bool
+	{
+		if (max_spinners == 0)
+		{
+			return false;
+		}
+
+		std::size_t current = active_spinners_.load(std::memory_order_relaxed);
+		while (current < max_spinners)
+		{
+			if (active_spinners_.compare_exchange_weak(
+			        current, current + 1,
+			        std::memory_order_acq_rel,
+			        std::memory_order_relaxed))
+			{
+				return true;
+			}
+		}
+		return false;
+	}
+
+	auto job_queue::release_spinner() noexcept -> void
+	{
+		active_spinners_.fetch_sub(1, std::memory_order_seq_cst);
+	}
+
 	/**
 	 * @brief Adds a single job to the back of the queue.
 	 * 
@@ -129,8 +157,12 @@ namespace kcenon::thread
 
 			// Move job into queue (efficient transfer of ownership)
 			queue_.push_back(std::move(value));
-			atomic_size_.fetch_add(1, std::memory_order_release);
-			should_notify = notify_.load(std::memory_order_relaxed) && (waiters_ > 0);
+			atomic_size_.fetch_add(1, std::memory_order_seq_cst);
+			const auto qsize = queue_.size();
+			const bool has_spinner = active_spinners_.load(std::memory_order_seq_cst) > 0;
+			should_notify = notify_.load(std::memory_order_relaxed)
+			                && (waiters_ > 0)
+			                && (!has_spinner || qsize > 1);
 		}
 
 		// Conditionally notify waiting consumers outside the lock
@@ -167,8 +199,12 @@ namespace kcenon::thread
 		{
 			std::scoped_lock<std::mutex> lock(mutex_);
 			queue_.push_back(std::move(value));
-			atomic_size_.fetch_add(1, std::memory_order_release);
-			should_notify = notify_.load(std::memory_order_relaxed) && (waiters_ > 0);
+			atomic_size_.fetch_add(1, std::memory_order_seq_cst);
+			const auto qsize = queue_.size();
+			const bool has_spinner = active_spinners_.load(std::memory_order_seq_cst) > 0;
+			should_notify = notify_.load(std::memory_order_relaxed)
+			                && (waiters_ > 0)
+			                && (!has_spinner || qsize > 1);
 		}
 		if (should_notify)
 		{
@@ -223,6 +259,8 @@ namespace kcenon::thread
 		}
 
 		std::size_t waiters_to_notify = 0;
+		std::size_t total_qsize = 0;
+		std::size_t active_spinners = 0;
 		const std::size_t batch_size = jobs.size();
 		{
 			// Critical section: add entire batch with single lock acquisition
@@ -244,22 +282,39 @@ namespace kcenon::thread
 			{
 				queue_.push_back(std::move(job));
 			}
-			atomic_size_.fetch_add(batch_size, std::memory_order_release);
+			atomic_size_.fetch_add(batch_size, std::memory_order_seq_cst);
+			total_qsize = queue_.size();
 
 			if (notify_.load(std::memory_order_relaxed))
 			{
 				waiters_to_notify = waiters_;
+				if (waiters_to_notify > 0)
+				{
+					active_spinners = active_spinners_.load(std::memory_order_seq_cst);
+				}
 			}
 		}
 
-		// Notify waiting threads outside the lock
-		if (waiters_to_notify > 1 && batch_size > 1)
+		// Wake only as many waiting workers as proportional to queue depth
+		if (waiters_to_notify > 0)
 		{
-			condition_.notify_all();
-		}
-		else if (waiters_to_notify > 0)
-		{
-			condition_.notify_one();
+			constexpr std::size_t kBatchDrainUnit = 8;
+			const std::size_t desired_workers = (total_qsize + kBatchDrainUnit - 1) / kBatchDrainUnit;
+			const std::size_t to_wake = (desired_workers > active_spinners)
+				? std::min(waiters_to_notify, desired_workers - active_spinners)
+				: 0;
+
+			if (to_wake >= waiters_to_notify && waiters_to_notify > 1)
+			{
+				condition_.notify_all();
+			}
+			else
+			{
+				for (std::size_t i = 0; i < to_wake; ++i)
+				{
+					condition_.notify_one();
+				}
+			}
 		}
 
 		return common::ok();
@@ -493,7 +548,7 @@ namespace kcenon::thread
 	{
 		if (max_count == 0 ||
 		    stop_.load(std::memory_order_acquire) ||
-		    atomic_size_.load(std::memory_order_acquire) == 0)
+		    atomic_size_.load(std::memory_order_seq_cst) == 0)
 		{
 			return 0;
 		}
@@ -564,7 +619,7 @@ namespace kcenon::thread
 	 */
 	auto job_queue::empty(void) const -> bool
 	{
-		return atomic_size_.load(std::memory_order_acquire) == 0;
+		return atomic_size_.load(std::memory_order_seq_cst) == 0;
 	}
 
 	/**
