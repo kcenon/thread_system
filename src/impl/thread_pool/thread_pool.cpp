@@ -55,7 +55,7 @@ thread_pool::thread_pool(const std::string& thread_title, const thread_context& 
     , start_pool_(false)
     , job_queue_(std::make_shared<kcenon::thread::job_queue>())
     , context_(context)
-    , pool_cancellation_token_(cancellation_token::create())
+    , pool_cancellation_token_(cancellation_token::create_empty())
     , metrics_service_(std::make_shared<metrics::metrics_service>()) {
     // Report initial pool registration if monitoring is available
     if (context_.monitoring()) {
@@ -88,7 +88,7 @@ thread_pool::thread_pool(const std::string& thread_title,
     , start_pool_(false)
     , job_queue_(std::move(custom_queue))
     , context_(context)
-    , pool_cancellation_token_(cancellation_token::create())
+    , pool_cancellation_token_(cancellation_token::create_empty())
     , metrics_service_(std::make_shared<metrics::metrics_service>()) {
     // Report initial pool registration if monitoring is available
     if (context_.monitoring()) {
@@ -123,7 +123,7 @@ thread_pool::thread_pool(const std::string& thread_title,
     , job_queue_(queue_adapter ? queue_adapter->get_job_queue() : nullptr)
     , queue_adapter_(std::move(queue_adapter))
     , context_(context)
-    , pool_cancellation_token_(cancellation_token::create())
+    , pool_cancellation_token_(cancellation_token::create_empty())
     , metrics_service_(std::make_shared<metrics::metrics_service>()) {
     // Report initial pool registration if monitoring is available
     if (context_.monitoring()) {
@@ -450,8 +450,10 @@ auto thread_pool::enqueue(std::unique_ptr<thread_worker>&& worker) -> common::Vo
     worker->set_job_queue(worker_queue);
     worker->set_context(context_);
     worker->set_metrics(metrics_service_->get_basic_metrics());
-    worker->set_diagnostics(&diagnostics());
-    worker->set_diagnostics_sample_rate(diagnostics().get_config().event_sample_rate);
+    if (auto* diag = diagnostics_ptr_.load(std::memory_order_acquire)) {
+        worker->set_diagnostics(diag);
+        worker->set_diagnostics_sample_rate(diag->get_config().event_sample_rate);
+    }
 
     // Acquire lock before checking start_pool_ and adding worker
     // This prevents race condition with stop():
@@ -503,16 +505,18 @@ auto thread_pool::enqueue_batch(std::vector<std::unique_ptr<thread_worker>>&& wo
     // Track the starting index for rollback in case of error
     std::size_t start_index = workers_.size();
 
-    // Get diagnostics pointer and config once outside the loop for efficiency
-    auto* diag = &diagnostics();
-    const auto sample_rate = diag->get_config().event_sample_rate;
+    // Propagate diagnostics only if diagnostics() has already been initialized
+    auto* diag = diagnostics_ptr_.load(std::memory_order_acquire);
+    const auto sample_rate = diag ? diag->get_config().event_sample_rate : 1u;
 
     for (auto& worker : workers) {
         worker->set_job_queue(job_queue_);
         worker->set_context(context_);
         worker->set_metrics(metrics_service_->get_basic_metrics());
-        worker->set_diagnostics(diag);
-        worker->set_diagnostics_sample_rate(sample_rate);
+        if (diag) {
+            worker->set_diagnostics(diag);
+            worker->set_diagnostics_sample_rate(sample_rate);
+        }
 
         // Add worker to vector first
         workers_.emplace_back(std::move(worker));
@@ -742,9 +746,9 @@ auto thread_pool::check_worker_health(bool restart_failed) -> std::size_t {
 
     // Restart workers if requested and pool is running
     if (restart_failed && failed_count > 0 && is_running()) {
-        // Get diagnostics pointer and config for new workers
-        auto* diag = &diagnostics();
-        const auto sample_rate = diag->get_config().event_sample_rate;
+        // Propagate diagnostics only if diagnostics() has already been initialized
+        auto* diag = diagnostics_ptr_.load(std::memory_order_acquire);
+        const auto sample_rate = diag ? diag->get_config().event_sample_rate : 1u;
 
         // Create new workers to replace failed ones
         for (std::size_t i = 0; i < failed_count; ++i) {
@@ -754,8 +758,10 @@ auto thread_pool::check_worker_health(bool restart_failed) -> std::size_t {
             // Set job queue and diagnostics
             worker->set_job_queue(job_queue_);
             worker->set_metrics(metrics_service_->get_basic_metrics());
-            worker->set_diagnostics(diag);
-            worker->set_diagnostics_sample_rate(sample_rate);
+            if (diag) {
+                worker->set_diagnostics(diag);
+                worker->set_diagnostics_sample_rate(sample_rate);
+            }
 
             // Start the new worker
             auto start_result = worker->start();
@@ -785,18 +791,29 @@ auto thread_pool::get_active_worker_count() const -> std::size_t {
 // Diagnostics
 // ============================================================================
 
+void thread_pool::init_diagnostics() const {
+    diagnostics_ = std::make_unique<diagnostics::thread_pool_diagnostics>(
+        const_cast<thread_pool&>(*this));
+    auto* diag = diagnostics_.get();
+    diagnostics_ptr_.store(diag, std::memory_order_release);
+
+    const auto sample_rate = diag->get_config().event_sample_rate;
+    std::scoped_lock<std::mutex> lock(workers_mutex_);
+    for (const auto& worker : workers_) {
+        if (worker) {
+            worker->set_diagnostics(diag);
+            worker->set_diagnostics_sample_rate(sample_rate);
+        }
+    }
+}
+
 auto thread_pool::diagnostics() -> diagnostics::thread_pool_diagnostics& {
-    std::call_once(diagnostics_init_flag_, [this]() {
-        diagnostics_ = std::make_unique<diagnostics::thread_pool_diagnostics>(*this);
-    });
+    std::call_once(diagnostics_init_flag_, [this]() { init_diagnostics(); });
     return *diagnostics_;
 }
 
 auto thread_pool::diagnostics() const -> const diagnostics::thread_pool_diagnostics& {
-    std::call_once(diagnostics_init_flag_, [this]() {
-        diagnostics_ = std::make_unique<diagnostics::thread_pool_diagnostics>(
-            const_cast<thread_pool&>(*this));
-    });
+    std::call_once(diagnostics_init_flag_, [this]() { init_diagnostics(); });
     return *diagnostics_;
 }
 

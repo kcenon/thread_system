@@ -48,7 +48,7 @@ namespace kcenon::thread::metrics {
  * @see MetricsBase
  * @see EnhancedThreadPoolMetrics
  */
-class ThreadPoolMetrics : public MetricsBase {
+class alignas(64) ThreadPoolMetrics : public MetricsBase {
 public:
     /**
      * @brief Snapshot structure containing all metric values.
@@ -115,7 +115,7 @@ public:
 
 private:
     /**
-     * @brief Counter for enqueued tasks (cache-line aligned to avoid false sharing).
+     * @brief Counter for enqueued tasks (producer-written, on its own cache line).
      *
      * This counter tracks tasks that were successfully added to the queue,
      * which may differ from submitted tasks if some are rejected.

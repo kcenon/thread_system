@@ -57,15 +57,15 @@ namespace kcenon::thread::metrics {
  * @see ThreadPoolMetrics
  * @see EnhancedThreadPoolMetrics
  */
-class metrics_service {
+class metrics_service : public std::enable_shared_from_this<metrics_service> {
 public:
     /**
      * @brief Default constructor.
      *
-     * Creates the basic ThreadPoolMetrics immediately.
+     * Basic ThreadPoolMetrics is embedded inline (zero extra heap allocation).
      * EnhancedThreadPoolMetrics is lazily initialized when enabled.
      */
-    metrics_service();
+    metrics_service() = default;
 
     /**
      * @brief Destructor.
@@ -86,13 +86,20 @@ public:
      * @brief Record task submission(s).
      * @param count Number of tasks submitted (default: 1).
      */
-    void record_submission(std::size_t count = 1);
+    inline void record_submission(std::size_t count = 1) {
+        basic_metrics_.record_submission(count);
+        if (enhanced_enabled_.load(std::memory_order_acquire)) [[unlikely]] {
+            record_enhanced_submission(count);
+        }
+    }
 
     /**
      * @brief Record enqueue operation(s).
      * @param count Number of tasks enqueued (default: 1).
      */
-    void record_enqueue(std::size_t count = 1);
+    inline void record_enqueue(std::size_t count = 1) {
+        basic_metrics_.record_enqueue(count);
+    }
 
     /**
      * @brief Record enqueue operation with latency measurement.
@@ -108,7 +115,12 @@ public:
      * @param duration_ns Execution duration in nanoseconds.
      * @param success Whether the task completed successfully.
      */
-    void record_execution(std::uint64_t duration_ns, bool success);
+    inline void record_execution(std::uint64_t duration_ns, bool success) {
+        basic_metrics_.record_execution(duration_ns, success);
+        if (enhanced_enabled_.load(std::memory_order_acquire)) [[unlikely]] {
+            record_enhanced_execution(duration_ns, success);
+        }
+    }
 
     /**
      * @brief Record task execution with wait time tracking.
@@ -164,7 +176,9 @@ public:
      * @brief Check if enhanced metrics is enabled.
      * @return True if enhanced metrics collection is enabled.
      */
-    [[nodiscard]] bool is_enhanced_metrics_enabled() const;
+    [[nodiscard]] inline bool is_enhanced_metrics_enabled() const {
+        return enhanced_enabled_.load(std::memory_order_acquire);
+    }
 
     /**
      * @brief Update the worker count for enhanced metrics.
@@ -188,7 +202,9 @@ public:
      * @brief Access basic metrics (read-only reference).
      * @return Reference to ThreadPoolMetrics.
      */
-    [[nodiscard]] const ThreadPoolMetrics& basic_metrics() const noexcept;
+    [[nodiscard]] inline const ThreadPoolMetrics& basic_metrics() const noexcept {
+        return basic_metrics_;
+    }
 
     /**
      * @brief Access enhanced metrics (read-only reference).
@@ -225,12 +241,13 @@ public:
     void reset();
 
 private:
+    void record_enhanced_submission(std::size_t count);
+    void record_enhanced_execution(std::uint64_t duration_ns, bool success);
+
     /**
-     * @brief Basic metrics collector.
-     *
-     * Always initialized; provides core metrics functionality.
+     * @brief Basic metrics collector stored inline to eliminate extra heap allocation.
      */
-    std::shared_ptr<ThreadPoolMetrics> basic_metrics_;
+    mutable ThreadPoolMetrics basic_metrics_;
 
     /**
      * @brief Enhanced metrics collector.

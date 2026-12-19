@@ -31,8 +31,39 @@ using namespace utility_module;
 
 namespace kcenon::thread
 {
-	// Initialize static member for job ID generation
+	namespace
+	{
+		constexpr std::uint64_t kJobIdBlockSize = 1024;
+		thread_local const std::shared_ptr<job_queue>* tls_current_job_queue = nullptr;
+
+		[[nodiscard]] auto allocate_job_id(std::atomic<std::uint64_t>& global_counter) noexcept
+			-> std::uint64_t
+		{
+			thread_local std::uint64_t next_id = 0;
+			thread_local std::uint64_t block_end = 0;
+			if (next_id == block_end)
+			{
+				next_id = global_counter.fetch_add(kJobIdBlockSize, std::memory_order_relaxed);
+				block_end = next_id + kJobIdBlockSize;
+			}
+			return next_id++;
+		}
+	} // namespace
+
+	// Initialize static members for job ID generation and diagnostics gating
 	std::atomic<std::uint64_t> job::next_job_id_{0};
+	std::atomic<std::size_t> job::active_diagnostics_count_{0};
+
+	job::current_queue_scope::current_queue_scope(const std::shared_ptr<job_queue>* queue) noexcept
+		: previous_(tls_current_job_queue)
+	{
+		tls_current_job_queue = queue;
+	}
+
+	job::current_queue_scope::~current_queue_scope()
+	{
+		tls_current_job_queue = previous_;
+	}
 
 	/**
 	 * @brief Constructs a basic job with name only.
@@ -54,8 +85,10 @@ namespace kcenon::thread
 		: name_(name)
 		, data_(std::vector<uint8_t>())
 		, cancellation_token_(cancellation_token::create_empty())
-		, job_id_(next_job_id_.fetch_add(1, std::memory_order_relaxed))
-		, enqueue_time_(std::chrono::steady_clock::now())
+		, job_id_(allocate_job_id(next_job_id_))
+		, enqueue_time_(active_diagnostics_count_.load(std::memory_order_relaxed) > 0
+		                    ? std::chrono::steady_clock::now()
+		                    : std::chrono::steady_clock::time_point{})
 	{
 	}
 
@@ -85,8 +118,10 @@ namespace kcenon::thread
 		: name_(name)
 		, data_(data)
 		, cancellation_token_(cancellation_token::create_empty())
-		, job_id_(next_job_id_.fetch_add(1, std::memory_order_relaxed))
-		, enqueue_time_(std::chrono::steady_clock::now())
+		, job_id_(allocate_job_id(next_job_id_))
+		, enqueue_time_(active_diagnostics_count_.load(std::memory_order_relaxed) > 0
+		                    ? std::chrono::steady_clock::now()
+		                    : std::chrono::steady_clock::time_point{})
 	{
 	}
 
@@ -94,8 +129,10 @@ namespace kcenon::thread
 		: name_(name)
 		, data_(std::move(data))
 		, cancellation_token_(cancellation_token::create_empty())
-		, job_id_(next_job_id_.fetch_add(1, std::memory_order_relaxed))
-		, enqueue_time_(std::chrono::steady_clock::now())
+		, job_id_(allocate_job_id(next_job_id_))
+		, enqueue_time_(active_diagnostics_count_.load(std::memory_order_relaxed) > 0
+		                    ? std::chrono::steady_clock::now()
+		                    : std::chrono::steady_clock::time_point{})
 	{
 	}
 
@@ -252,7 +289,18 @@ namespace kcenon::thread
 	 * 
 	 * @return Shared pointer to job queue or nullptr if unavailable
 	 */
-	auto job::get_job_queue(void) const -> std::shared_ptr<job_queue> { return job_queue_.lock(); }
+	auto job::get_job_queue(void) const -> std::shared_ptr<job_queue>
+	{
+		if (auto explicit_queue = job_queue_.lock())
+		{
+			return explicit_queue;
+		}
+		if (const auto* scoped_queue = tls_current_job_queue; scoped_queue != nullptr)
+		{
+			return *scoped_queue;
+		}
+		return nullptr;
+	}
 
 	/**
 	 * @brief Provides a string representation of this job.
