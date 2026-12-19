@@ -358,16 +358,20 @@ private:
     // Accuracy guard reference count
     alignas(64) std::atomic<int> accuracy_guard_count_{0};
 
-    // Statistics tracking. The operation counters are atomic and cache-line
-    // padded so enqueue and dequeue do not contend on false sharing;
-    // stats_mutex_ guards the mode switch figures in stats_ and mode_start_time_.
-    alignas(64) std::atomic<uint64_t> enqueue_count_{0};
-    alignas(64) std::atomic<uint64_t> dequeue_count_{0};
+    // Statistics tracking. Per-thread striped operation counters eliminate cross-thread
+    // cache-line bouncing on enqueue/dequeue hot paths; stats_mutex_ guards mode metrics.
+    struct alignas(64) stats_stripe {
+        std::atomic<uint64_t> enqueues{0};
+        std::atomic<uint64_t> dequeues{0};
+    };
+    mutable std::array<stats_stripe, kInFlightStripes> stats_stripes_{};
     mutable std::mutex stats_mutex_;
-    stats stats_;  ///< enqueue_count and dequeue_count are not kept here
+    stats stats_;  ///< enqueue_count and dequeue_count are summed from stats_stripes_
     std::chrono::steady_clock::time_point mode_start_time_;
 
     // Private methods
+    [[nodiscard]] auto total_enqueue_count() const noexcept -> uint64_t;
+    [[nodiscard]] auto total_dequeue_count() const noexcept -> uint64_t;
     void migrate_to_mode(mode target);
     void maybe_adapt_mode();
     void update_mode_time();

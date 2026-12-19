@@ -68,10 +68,11 @@ auto adaptive_job_queue::enqueue(std::unique_ptr<job>&& j) -> common::VoidResult
         return common::error_info{static_cast<int>(error_code::invalid_argument), "Cannot enqueue null job", "thread_system"};
     }
 
+    const std::size_t stripe = thread_stripe_index();
     if (policy_ == policy::accuracy_first) {
         auto result = mutex_queue_->enqueue(std::move(j));
         if (result.is_ok()) {
-            enqueue_count_.fetch_add(1, std::memory_order_relaxed);
+            stats_stripes_[stripe].enqueues.fetch_add(1, std::memory_order_relaxed);
         }
         return result;
     }
@@ -81,7 +82,6 @@ auto adaptive_job_queue::enqueue(std::unique_ptr<job>&& j) -> common::VoidResult
         // Announce which queue this enqueue uses on this thread's stripe, then
         // confirm the mode. If a mode switch got in between, withdraw and choose
         // again: the migration may already have drained that queue.
-        const std::size_t stripe = thread_stripe_index();
         mode current;
         while (true) {
             current = current_mode_.load(std::memory_order_seq_cst);
@@ -106,7 +106,7 @@ auto adaptive_job_queue::enqueue(std::unique_ptr<job>&& j) -> common::VoidResult
     }
 
     if (result.is_ok()) {
-        const auto count = enqueue_count_.fetch_add(1, std::memory_order_relaxed) + 1;
+        const auto count = stats_stripes_[stripe].enqueues.fetch_add(1, std::memory_order_relaxed) + 1;
         if (policy_ == policy::balanced && (count & kAdaptSampleMask) == 0) {
             maybe_adapt_mode();
         }
@@ -120,10 +120,11 @@ auto adaptive_job_queue::dequeue() -> common::Result<std::unique_ptr<job>> {
         return common::error_info{static_cast<int>(error_code::queue_stopped), "Queue is stopped", "thread_system"};
     }
 
+    const std::size_t stripe = thread_stripe_index();
     if (policy_ == policy::accuracy_first) {
         auto result = mutex_queue_->try_dequeue();
         if (result.is_ok()) {
-            dequeue_count_.fetch_add(1, std::memory_order_relaxed);
+            stats_stripes_[stripe].dequeues.fetch_add(1, std::memory_order_relaxed);
         }
         return result;
     }
@@ -147,7 +148,7 @@ auto adaptive_job_queue::dequeue() -> common::Result<std::unique_ptr<job>> {
     }
 
     if (result.is_ok()) {
-        const auto count = dequeue_count_.fetch_add(1, std::memory_order_relaxed) + 1;
+        const auto count = stats_stripes_[stripe].dequeues.fetch_add(1, std::memory_order_relaxed) + 1;
         if (policy_ == policy::balanced && (count & kAdaptSampleMask) == 0) {
             maybe_adapt_mode();
         }
@@ -161,10 +162,11 @@ auto adaptive_job_queue::try_dequeue() -> common::Result<std::unique_ptr<job>> {
         return common::error_info{static_cast<int>(error_code::queue_stopped), "Queue is stopped", "thread_system"};
     }
 
+    const std::size_t stripe = thread_stripe_index();
     if (policy_ == policy::accuracy_first) {
         auto result = mutex_queue_->try_dequeue();
         if (result.is_ok()) {
-            dequeue_count_.fetch_add(1, std::memory_order_relaxed);
+            stats_stripes_[stripe].dequeues.fetch_add(1, std::memory_order_relaxed);
         }
         return result;
     }
@@ -188,7 +190,7 @@ auto adaptive_job_queue::try_dequeue() -> common::Result<std::unique_ptr<job>> {
     }
 
     if (result.is_ok()) {
-        const auto count = dequeue_count_.fetch_add(1, std::memory_order_relaxed) + 1;
+        const auto count = stats_stripes_[stripe].dequeues.fetch_add(1, std::memory_order_relaxed) + 1;
         if (policy_ == policy::balanced && (count & kAdaptSampleMask) == 0) {
             maybe_adapt_mode();
         }
@@ -298,8 +300,8 @@ auto adaptive_job_queue::get_stats() const -> stats {
 
     // Create a copy of stats with updated time
     stats result = stats_;
-    result.enqueue_count = enqueue_count_.load(std::memory_order_relaxed);
-    result.dequeue_count = dequeue_count_.load(std::memory_order_relaxed);
+    result.enqueue_count = total_enqueue_count();
+    result.dequeue_count = total_dequeue_count();
 
     // Add current mode time
     auto now = std::chrono::steady_clock::now();
@@ -501,13 +503,28 @@ void adaptive_job_queue::update_mode_time() {
     mode_start_time_ = now;
 }
 
+auto adaptive_job_queue::total_enqueue_count() const noexcept -> uint64_t {
+    uint64_t total = 0;
+    for (const auto& stripe : stats_stripes_) {
+        total += stripe.enqueues.load(std::memory_order_relaxed);
+    }
+    return total;
+}
+
+auto adaptive_job_queue::total_dequeue_count() const noexcept -> uint64_t {
+    uint64_t total = 0;
+    for (const auto& stripe : stats_stripes_) {
+        total += stripe.dequeues.load(std::memory_order_relaxed);
+    }
+    return total;
+}
+
 auto adaptive_job_queue::determine_mode_for_balanced() const -> mode {
     // For balanced policy, use heuristics based on recent activity
     // Current simple heuristic: prefer lock-free for high throughput
 
     // If we've processed a lot of jobs, prefer lock-free for performance
-    uint64_t total_ops = enqueue_count_.load(std::memory_order_relaxed) +
-                         dequeue_count_.load(std::memory_order_relaxed);
+    uint64_t total_ops = total_enqueue_count() + total_dequeue_count();
     if (total_ops > 10000) {
         return mode::lock_free;
     }

@@ -15,6 +15,7 @@
 #include <array>
 #include <atomic>
 #include <cassert>
+#include <cstddef>
 #include <functional>
 #include <memory>
 #include <mutex>
@@ -43,7 +44,7 @@ namespace kcenon::thread {
  * precedes the unlink in the single total order, so the slot store precedes
  * the scan and the scan sees it.
  */
-class safe_hazard_pointer_record {
+class alignas(64) safe_hazard_pointer_record {
 public:
     static constexpr size_t MAX_HAZARD_POINTERS = 2;
 
@@ -189,8 +190,6 @@ public:
                         expected, true,
                         std::memory_order_acq_rel,
                         std::memory_order_relaxed)) {
-                    record->clear(0);
-                    record->clear(1);
                     return record;
                 }
             }
@@ -235,7 +234,7 @@ public:
         }
 
         retired_entry entry{p, reclaim, std::move(context), nullptr};
-        retired_count_.fetch_add(1, std::memory_order_relaxed);
+        retired_stripes_[local_stripe_index()].count.fetch_add(1, std::memory_order_relaxed);
 
         thread_cache* cache = local_cache();
         if (cache == nullptr) {
@@ -305,7 +304,7 @@ public:
         if (cache == nullptr) {
             std::shared_ptr<void> ctx = (pin_fn != nullptr) ? pin_fn(pin_arg) : nullptr;
             retired_entry entry{p, reclaim, std::move(ctx), nullptr};
-            retired_count_.fetch_add(1, std::memory_order_relaxed);
+            retired_stripes_[local_stripe_index()].count.fetch_add(1, std::memory_order_relaxed);
             std::lock_guard<std::mutex> lock(orphan_mutex_);
             orphans_.push_back(std::move(entry));
             orphan_count_.store(orphans_.size(), std::memory_order_relaxed);
@@ -328,7 +327,7 @@ public:
         }
 
         retired_entry entry{p, reclaim, nullptr, raw_context};
-        retired_count_.fetch_add(1, std::memory_order_relaxed);
+        retired_stripes_[local_stripe_index()].count.fetch_add(1, std::memory_order_relaxed);
         cache->retired.push_back(std::move(entry));
         if (cache->retired.size() >= collect_threshold()) {
             collect_local(*cache, false);
@@ -361,7 +360,11 @@ public:
      * Counts all threads. The value is a snapshot and may be stale.
      */
     [[nodiscard]] size_t retired_count() const noexcept {
-        return retired_count_.load(std::memory_order_relaxed);
+        std::ptrdiff_t total = 0;
+        for (const auto& stripe : retired_stripes_) {
+            total += stripe.count.load(std::memory_order_relaxed);
+        }
+        return total > 0 ? static_cast<size_t>(total) : 0;
     }
 
     /**
@@ -427,12 +430,25 @@ private:
      */
     struct thread_slot {
         thread_cache* cache{nullptr};
+        size_t stripe_index{0};
+        bool stripe_assigned{false};
         bool destroyed{false};
     };
 
     static thread_slot& local_slot() noexcept {
         static thread_local thread_slot slot;
         return slot;
+    }
+
+    static size_t local_stripe_index() noexcept {
+        static std::atomic<size_t> next_stripe{0};
+        thread_slot& slot = local_slot();
+        if (!slot.stripe_assigned) {
+            slot.stripe_index =
+                next_stripe.fetch_add(1, std::memory_order_relaxed) & (kRetiredStripes - 1);
+            slot.stripe_assigned = true;
+        }
+        return slot.stripe_index;
     }
 
     /// Set when the singleton is destroyed; trivially destructible.
@@ -711,7 +727,10 @@ private:
         }
         cache.scanning.clear();
 
-        retired_count_.fetch_sub(reclaimed, std::memory_order_relaxed);
+        if (reclaimed > 0) {
+            retired_stripes_[local_stripe_index()].count.fetch_sub(
+                static_cast<std::ptrdiff_t>(reclaimed), std::memory_order_relaxed);
+        }
     }
 
     /**
@@ -728,9 +747,14 @@ private:
         return std::max(BASE_THRESHOLD, 2 * hazard_pointers);
     }
 
+    static constexpr size_t kRetiredStripes = 32;
+    struct alignas(64) padded_retired_counter {
+        std::atomic<std::ptrdiff_t> count{0};
+    };
+
     std::atomic<safe_hazard_pointer_record*> head_{nullptr};
     std::atomic<size_t> record_count_{0};
-    std::atomic<size_t> retired_count_{0};
+    alignas(64) std::array<padded_retired_counter, kRetiredStripes> retired_stripes_{};
 
     // Retired objects of threads that have exited
     std::mutex orphan_mutex_;
@@ -814,6 +838,31 @@ public:
         if (record_ != nullptr) {
             record_->protect(p, slot_);
         }
+    }
+
+    /**
+     * @brief Protect a pointer at a specific slot on this guard's record
+     */
+    void protect_slot(size_t slot, void* p) noexcept {
+        if (record_ != nullptr) {
+            record_->protect(p, slot);
+        }
+    }
+
+    /**
+     * @brief Clear protection at a specific slot on this guard's record
+     */
+    void clear_slot(size_t slot) noexcept {
+        if (record_ != nullptr) {
+            record_->clear(slot);
+        }
+    }
+
+    /**
+     * @brief Get protected pointer at a specific slot
+     */
+    [[nodiscard]] void* get_slot(size_t slot) const noexcept {
+        return record_ != nullptr ? record_->get(slot) : nullptr;
     }
 
     /**

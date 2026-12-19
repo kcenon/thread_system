@@ -52,7 +52,6 @@ lockfree_job_queue::lockfree_job_queue()
 
     head_.store(dummy, std::memory_order_relaxed);
     tail_.store(dummy, std::memory_order_relaxed);
-    approximate_size_.store(0, std::memory_order_relaxed);
 }
 
 // Destructor: Drain queue and delete all nodes safely
@@ -99,10 +98,9 @@ auto lockfree_job_queue::enqueue(std::unique_ptr<job>&& job_ptr, int max_retries
     // The pop borrows hp_tail to protect the free list head against ABA.
     node* new_node = pool_->acquire(std::move(job_ptr), hp_tail);
 
-    // Count the job before it becomes visible. A consumer can dequeue it as
-    // soon as it is linked; counting afterwards would let that consumer's
-    // decrement run first and wrap the unsigned counter below zero.
-    approximate_size_.fetch_add(1, std::memory_order_relaxed);
+    // Count the job on the caller's size stripe before linking.
+    const std::size_t stripe = size_stripe_index();
+    size_stripes_[stripe].count.fetch_add(1, std::memory_order_relaxed);
 
     // Limit retries to prevent infinite loop during concurrent mode switching
     for (int retry = 0; retry < max_retries; ++retry) {
@@ -154,7 +152,7 @@ auto lockfree_job_queue::enqueue(std::unique_ptr<job>&& job_ptr, int max_retries
     // back and report error. The node was never linked, so no other thread
     // reads its data and moving the job out is safe.
     job_ptr = std::move(new_node->data);
-    approximate_size_.fetch_sub(1, std::memory_order_relaxed);
+    size_stripes_[stripe].count.fetch_sub(1, std::memory_order_relaxed);
 
     // The node goes through hazard pointer reclamation, not straight to the
     // pool: a thread inside node_pool::acquire() may still protect it as the
@@ -165,9 +163,8 @@ auto lockfree_job_queue::enqueue(std::unique_ptr<job>&& job_ptr, int max_retries
 
 // Dequeue operation (Michael-Scott algorithm with Safe Hazard Pointers)
 auto lockfree_job_queue::dequeue() -> common::Result<std::unique_ptr<job>> {
-    // Acquire hazard pointer guards for protecting nodes (uses safe memory ordering)
-    safe_hazard_guard hp_head;
-    safe_hazard_guard hp_next;
+    // Acquire a single dual-slot hazard pointer guard (slot 0 = head, slot 1 = next)
+    safe_hazard_guard hp;
 
     // Limit retries to prevent infinite loop during concurrent mode switching
     // This is important for adaptive_job_queue which may switch modes while
@@ -176,9 +173,9 @@ auto lockfree_job_queue::dequeue() -> common::Result<std::unique_ptr<job>> {
     constexpr int MAX_INNER_RETRIES = 10;
 
     for (int outer_retry = 0; outer_retry < MAX_OUTER_RETRIES; ++outer_retry) {
-        // Protect head from reclamation
+        // Protect head on slot 0 from reclamation
         node* head = head_.load(std::memory_order_seq_cst);
-        hp_head.protect(head);
+        hp.protect(head);
 
         // Verify head hasn't changed (ABA protection)
         if (head != head_.load(std::memory_order_seq_cst)) {
@@ -188,7 +185,7 @@ auto lockfree_job_queue::dequeue() -> common::Result<std::unique_ptr<job>> {
 
         node* tail = tail_.load(std::memory_order_seq_cst);
 
-        // Protect next node using loop until stable (with retry limit)
+        // Protect next node on slot 1 until stable (with retry limit)
         node* next = nullptr;
         bool next_stable = false;
         for (int inner_retry = 0; inner_retry < MAX_INNER_RETRIES; ++inner_retry) {
@@ -198,7 +195,7 @@ auto lockfree_job_queue::dequeue() -> common::Result<std::unique_ptr<job>> {
                 break;  // No next node
             }
 
-            hp_next.protect(next);
+            hp.protect_slot(1, next);
 
             // Verify next is still the same after protection
             if (next == head->next.load(std::memory_order_acquire)) {
@@ -249,8 +246,8 @@ auto lockfree_job_queue::dequeue() -> common::Result<std::unique_ptr<job>> {
                     // Reclaimed nodes are returned to the pool instead of deleted
                     retire_node(head);
 
-                    // Update size (relaxed - just for monitoring)
-                    approximate_size_.fetch_sub(1, std::memory_order_relaxed);
+                    // Update striped size counter (signed delta avoids cross-thread underflow)
+                    size_stripes_[size_stripe_index()].count.fetch_sub(1, std::memory_order_relaxed);
 
                     // Return the job data
                     return std::move(job_data);
@@ -302,8 +299,11 @@ auto lockfree_job_queue::empty() const -> bool {
 
 // Get approximate size
 auto lockfree_job_queue::size() const -> std::size_t {
-    // Return cached size (may not be exact due to concurrent modifications)
-    return approximate_size_.load(std::memory_order_relaxed);
+    std::ptrdiff_t total = 0;
+    for (const auto& stripe : size_stripes_) {
+        total += stripe.count.load(std::memory_order_relaxed);
+    }
+    return total > 0 ? static_cast<std::size_t>(total) : 0;
 }
 
 // Retire a node through hazard pointers, recycling via pool on reclamation
