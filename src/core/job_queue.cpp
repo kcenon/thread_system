@@ -157,12 +157,18 @@ namespace kcenon::thread
 
 			// Move job into queue (efficient transfer of ownership)
 			queue_.push_back(std::move(value));
-			atomic_size_.fetch_add(1, std::memory_order_seq_cst);
 			const auto qsize = queue_.size();
-			const bool has_spinner = active_spinners_.load(std::memory_order_seq_cst) > 0;
-			should_notify = notify_.load(std::memory_order_relaxed)
-			                && (waiters_ > 0)
-			                && (!has_spinner || qsize > 1);
+			if (notify_.load(std::memory_order_relaxed) && waiters_ > 0)
+			{
+				atomic_size_.store(qsize, std::memory_order_seq_cst);
+				constexpr std::size_t kBatchDrainUnit = 8;
+				const std::size_t spinners = active_spinners_.load(std::memory_order_seq_cst);
+				should_notify = (spinners == 0 || qsize > spinners * kBatchDrainUnit);
+			}
+			else
+			{
+				atomic_size_.store(qsize, std::memory_order_release);
+			}
 		}
 
 		// Conditionally notify waiting consumers outside the lock
@@ -199,12 +205,18 @@ namespace kcenon::thread
 		{
 			std::scoped_lock<std::mutex> lock(mutex_);
 			queue_.push_back(std::move(value));
-			atomic_size_.fetch_add(1, std::memory_order_seq_cst);
 			const auto qsize = queue_.size();
-			const bool has_spinner = active_spinners_.load(std::memory_order_seq_cst) > 0;
-			should_notify = notify_.load(std::memory_order_relaxed)
-			                && (waiters_ > 0)
-			                && (!has_spinner || qsize > 1);
+			if (notify_.load(std::memory_order_relaxed) && waiters_ > 0)
+			{
+				atomic_size_.store(qsize, std::memory_order_seq_cst);
+				constexpr std::size_t kBatchDrainUnit = 8;
+				const std::size_t spinners = active_spinners_.load(std::memory_order_seq_cst);
+				should_notify = (spinners == 0 || qsize > spinners * kBatchDrainUnit);
+			}
+			else
+			{
+				atomic_size_.store(qsize, std::memory_order_release);
+			}
 		}
 		if (should_notify)
 		{
@@ -282,16 +294,17 @@ namespace kcenon::thread
 			{
 				queue_.push_back(std::move(job));
 			}
-			atomic_size_.fetch_add(batch_size, std::memory_order_seq_cst);
 			total_qsize = queue_.size();
 
-			if (notify_.load(std::memory_order_relaxed))
+			if (notify_.load(std::memory_order_relaxed) && waiters_ > 0)
 			{
+				atomic_size_.store(total_qsize, std::memory_order_seq_cst);
 				waiters_to_notify = waiters_;
-				if (waiters_to_notify > 0)
-				{
-					active_spinners = active_spinners_.load(std::memory_order_seq_cst);
-				}
+				active_spinners = active_spinners_.load(std::memory_order_seq_cst);
+			}
+			else
+			{
+				atomic_size_.store(total_qsize, std::memory_order_release);
 			}
 		}
 
@@ -384,7 +397,7 @@ namespace kcenon::thread
 		// 2. We just verified !queue_.empty() above
 		auto value = std::move(queue_.front());
 		queue_.pop_front();
-		atomic_size_.fetch_sub(1, std::memory_order_release);
+		atomic_size_.store(queue_.size(), std::memory_order_release);
 
 		return value;  // Return moved job (caller takes ownership)
 	}
@@ -435,7 +448,7 @@ namespace kcenon::thread
 		// Efficiently extract first job from queue
 		auto value = std::move(queue_.front());
 		queue_.pop_front();
-		atomic_size_.fetch_sub(1, std::memory_order_release);
+		atomic_size_.store(queue_.size(), std::memory_order_release);
 
 		return value;  // Return moved job (caller takes ownership)
 	}
@@ -536,7 +549,7 @@ namespace kcenon::thread
 			}
 			if (count > 0)
 			{
-				atomic_size_.fetch_sub(count, std::memory_order_release);
+				atomic_size_.store(queue_.size(), std::memory_order_release);
 			}
 		}
 
@@ -565,7 +578,7 @@ namespace kcenon::thread
 			out.push_back(std::move(queue_.front()));
 			queue_.pop_front();
 		}
-		atomic_size_.fetch_sub(count, std::memory_order_release);
+		atomic_size_.store(queue_.size(), std::memory_order_release);
 		return count;
 	}
 

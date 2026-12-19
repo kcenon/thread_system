@@ -435,7 +435,7 @@ namespace kcenon::thread
 		 * Maintained in sync with queue_ by enqueue/dequeue operations.
 		 * Allows empty(), size(), and is_full() to operate without mutex.
 		 */
-		std::atomic<std::size_t> atomic_size_{0};
+		alignas(64) std::atomic<std::size_t> atomic_size_{0};
 
 		/**
 		 * @brief Number of consumer threads currently blocked in dequeue().
@@ -451,7 +451,7 @@ namespace kcenon::thread
 		 * Used with Dekker seq_cst ordering against @c atomic_size_ so producers can
 		 * skip redundant futex wakeups while keeping zero-lost-wakeup guarantees.
 		 */
-		std::atomic<std::size_t> active_spinners_{0};
+		alignas(64) std::atomic<std::size_t> active_spinners_{0};
 	};
 }
 

@@ -74,7 +74,7 @@ namespace kcenon::thread
 		  use_time_tag_(use_time_tag),
 		  job_queue_(nullptr),
 		  context_(context),
-		  worker_cancellation_token_(cancellation_token::create()),
+		  worker_cancellation_token_(cancellation_token::create_empty()),
 		  current_job_(nullptr)
 	{
 	}
@@ -334,7 +334,7 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 	auto thread_worker::before_start() -> common::VoidResult
 	{
 		std::lock_guard<std::mutex> lock(queue_mutex_);
-		if (!is_stop_requested() && worker_cancellation_token_.is_cancelled())
+		if (!is_stop_requested() && (worker_cancellation_token_.is_empty() || worker_cancellation_token_.is_cancelled()))
 		{
 			worker_cancellation_token_ = cancellation_token::create();
 		}
@@ -408,6 +408,10 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 				};
 			}
 			local_queue = job_queue_;
+			if (worker_cancellation_token_.is_empty() && !is_stop_requested())
+			{
+				worker_cancellation_token_ = cancellation_token::create();
+			}
 			local_worker_token = worker_cancellation_token_;
 		}
 
@@ -462,8 +466,9 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 
 			// Phase 1: Bounded spinner pool (caps concurrent spinners per queue to avoid
 			// both futex_wake overhead on fast producer streams and vCPU oversubscription)
+			static const std::size_t hw_threads = std::thread::hardware_concurrency();
 			static const std::size_t max_spinners = std::min<std::size_t>(
-				2, std::max<std::size_t>(1, std::thread::hardware_concurrency() / 2));
+				3, std::max<std::size_t>(1, hw_threads > 1 ? hw_threads - 1 : 1));
 			if (local_queue->try_acquire_spinner(max_spinners))
 			{
 				struct spinner_guard
