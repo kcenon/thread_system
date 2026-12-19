@@ -493,6 +493,12 @@ namespace kcenon::thread
 		std::size_t steal_victim_index_{0};
 
 		/**
+		 * @brief Persistent batch scratch buffer reused across do_work() calls to
+		 *        avoid per-poll std::deque heap allocations on libstdc++.
+		 */
+		std::vector<std::unique_ptr<job>> batch_buffer_;
+
+		/**
 		 * @brief Try to get a job from local deque first, then global queue.
 		 * @return A unique_ptr to the job, or nullptr if no work available.
 		 */

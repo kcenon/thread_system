@@ -27,6 +27,7 @@
 
 #include <mutex>
 #include <deque>
+#include <vector>
 #include <tuple>
 #include <atomic>
 #include <optional>
@@ -210,6 +211,16 @@ namespace kcenon::thread
 		 */
 		[[nodiscard]] virtual auto dequeue_batch_limited(std::size_t max_count)
 			-> std::deque<std::unique_ptr<job>>;
+
+		/**
+		 * @brief Dequeues up to N jobs into a caller-supplied vector buffer without
+		 *        allocating when empty or when the buffer already has capacity.
+		 * @param out Destination vector (caller manages capacity; cleared before appending or appended to)
+		 * @param max_count Maximum number of jobs to extract
+		 * @return Number of jobs extracted into @p out
+		 */
+		auto dequeue_batch_into(std::vector<std::unique_ptr<job>>& out, std::size_t max_count)
+			-> std::size_t;
 
 		/**
 		 * @brief Removes all jobs currently in the queue without processing them.

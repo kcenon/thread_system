@@ -259,6 +259,15 @@ namespace kcenon::thread
 		[[nodiscard]] virtual auto should_continue_work(void) const -> bool { return false; }
 
 		/**
+		 * @brief Checks whether a stop has been requested on this thread.
+		 * @return @c true if stop has been requested via stop().
+		 */
+		[[nodiscard]] auto is_stop_requested(void) const noexcept -> bool
+		{
+			return lifecycle_.is_stop_requested();
+		}
+
+		/**
 		 * @brief Called just before the worker thread starts running.
 		 * @return @c common::VoidResult containing an error on failure, or success value if successful.
 		 *

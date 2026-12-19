@@ -129,7 +129,7 @@ namespace kcenon::thread
 
 			// Move job into queue (efficient transfer of ownership)
 			queue_.push_back(std::move(value));
-			atomic_size_.fetch_add(1, std::memory_order_relaxed);
+			atomic_size_.fetch_add(1, std::memory_order_release);
 			should_notify = notify_.load(std::memory_order_relaxed) && (waiters_ > 0);
 		}
 
@@ -167,7 +167,7 @@ namespace kcenon::thread
 		{
 			std::scoped_lock<std::mutex> lock(mutex_);
 			queue_.push_back(std::move(value));
-			atomic_size_.fetch_add(1, std::memory_order_relaxed);
+			atomic_size_.fetch_add(1, std::memory_order_release);
 			should_notify = notify_.load(std::memory_order_relaxed) && (waiters_ > 0);
 		}
 		if (should_notify)
@@ -244,7 +244,7 @@ namespace kcenon::thread
 			{
 				queue_.push_back(std::move(job));
 			}
-			atomic_size_.fetch_add(batch_size, std::memory_order_relaxed);
+			atomic_size_.fetch_add(batch_size, std::memory_order_release);
 
 			if (notify_.load(std::memory_order_relaxed))
 			{
@@ -329,7 +329,7 @@ namespace kcenon::thread
 		// 2. We just verified !queue_.empty() above
 		auto value = std::move(queue_.front());
 		queue_.pop_front();
-		atomic_size_.fetch_sub(1, std::memory_order_relaxed);
+		atomic_size_.fetch_sub(1, std::memory_order_release);
 
 		return value;  // Return moved job (caller takes ownership)
 	}
@@ -357,10 +357,15 @@ namespace kcenon::thread
 	 */
 	auto job_queue::try_dequeue() -> common::Result<std::unique_ptr<job>>
 	{
-		// Early validation: check if queue is stopped
-		if (stop_.load())
+		// Early validation: check if queue is stopped or lock-free empty
+		if (stop_.load(std::memory_order_acquire))
 		{
 			return common::error_info{static_cast<int>(error_code::queue_stopped), "Job queue is stopped", "thread_system"};
+		}
+
+		if (atomic_size_.load(std::memory_order_acquire) == 0)
+		{
+			return common::error_info{static_cast<int>(error_code::queue_empty), "there are no jobs to dequeue", "thread_system"};
 		}
 
 		// Critical section: check and potentially extract job
@@ -375,7 +380,7 @@ namespace kcenon::thread
 		// Efficiently extract first job from queue
 		auto value = std::move(queue_.front());
 		queue_.pop_front();
-		atomic_size_.fetch_sub(1, std::memory_order_relaxed);
+		atomic_size_.fetch_sub(1, std::memory_order_release);
 
 		return value;  // Return moved job (caller takes ownership)
 	}
@@ -415,7 +420,7 @@ namespace kcenon::thread
 
 			// Efficient O(1) transfer of all jobs
 			std::swap(queue_, all_items);
-			atomic_size_.store(0, std::memory_order_relaxed);
+			atomic_size_.store(0, std::memory_order_release);
 
 			// Wake all waiting threads since queue is now empty
 			condition_.notify_all();
@@ -476,11 +481,37 @@ namespace kcenon::thread
 			}
 			if (count > 0)
 			{
-				atomic_size_.fetch_sub(count, std::memory_order_relaxed);
+				atomic_size_.fetch_sub(count, std::memory_order_release);
 			}
 		}
 
 		return batch_items;  // Return extracted batch
+	}
+
+	auto job_queue::dequeue_batch_into(std::vector<std::unique_ptr<job>>& out, std::size_t max_count)
+		-> std::size_t
+	{
+		if (max_count == 0 ||
+		    stop_.load(std::memory_order_acquire) ||
+		    atomic_size_.load(std::memory_order_acquire) == 0)
+		{
+			return 0;
+		}
+
+		std::scoped_lock<std::mutex> lock(mutex_);
+		if (queue_.empty())
+		{
+			return 0;
+		}
+
+		const std::size_t count = std::min(max_count, queue_.size());
+		for (std::size_t i = 0; i < count; ++i)
+		{
+			out.push_back(std::move(queue_.front()));
+			queue_.pop_front();
+		}
+		atomic_size_.fetch_sub(count, std::memory_order_release);
+		return count;
 	}
 
 	/**
@@ -508,7 +539,7 @@ namespace kcenon::thread
 
 			// Destroy all jobs in queue
 			queue_.clear();
-			atomic_size_.store(0, std::memory_order_relaxed);
+			atomic_size_.store(0, std::memory_order_release);
 			has_waiters = (waiters_ > 0);
 		}
 
@@ -533,7 +564,7 @@ namespace kcenon::thread
 	 */
 	auto job_queue::empty(void) const -> bool
 	{
-		return atomic_size_.load(std::memory_order_relaxed) == 0;
+		return atomic_size_.load(std::memory_order_acquire) == 0;
 	}
 
 	/**

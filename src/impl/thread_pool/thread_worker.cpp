@@ -332,7 +332,8 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 
 	auto thread_worker::before_start() -> common::VoidResult
 	{
-		if (worker_cancellation_token_.is_cancelled())
+		std::lock_guard<std::mutex> lock(queue_mutex_);
+		if (!is_stop_requested() && worker_cancellation_token_.is_cancelled())
 		{
 			worker_cancellation_token_ = cancellation_token::create();
 		}
@@ -394,6 +395,7 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 	auto thread_worker::do_work() -> common::VoidResult
 	{
 		std::shared_ptr<job_queue> local_queue;
+		cancellation_token local_worker_token;
 		{
 			std::lock_guard<std::mutex> lock(queue_mutex_);
 			if (job_queue_ == nullptr)
@@ -405,10 +407,20 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 				};
 			}
 			local_queue = job_queue_;
+			local_worker_token = worker_cancellation_token_;
 		}
 
 		constexpr std::size_t kBatchSize = 8;
-		std::deque<std::unique_ptr<job>> batch;
+		batch_buffer_.clear();
+		if (batch_buffer_.capacity() < kBatchSize)
+		{
+			batch_buffer_.reserve(kBatchSize);
+		}
+		struct batch_buffer_guard
+		{
+			std::vector<std::unique_ptr<job>>& buffer;
+			~batch_buffer_guard() { buffer.clear(); }
+		} buffer_guard{batch_buffer_};
 
 		auto fetch_initial_work = [&]() -> bool
 		{
@@ -419,22 +431,20 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 					auto local_result = local_deque_->pop();
 					if (local_result.has_value())
 					{
-						batch.push_back(std::unique_ptr<job>(*local_result));
+						batch_buffer_.push_back(std::unique_ptr<job>(*local_result));
 						return true;
 					}
 				}
 
-				auto dequeued = local_queue->dequeue_batch_limited(kBatchSize);
-				if (!dequeued.empty())
+				if (local_queue->dequeue_batch_into(batch_buffer_, kBatchSize) > 0)
 				{
-					batch = std::move(dequeued);
 					return true;
 				}
 
 				auto stolen = try_steal_work();
 				if (stolen)
 				{
-					batch.push_back(std::move(stolen));
+					batch_buffer_.push_back(std::move(stolen));
 					return true;
 				}
 
@@ -443,9 +453,8 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 				return false;
 			}
 
-			// Try non-blocking batch drain first
-			batch = local_queue->dequeue_batch_limited(kBatchSize);
-			if (!batch.empty())
+			// Try non-blocking zero-alloc batch drain first
+			if (local_queue->dequeue_batch_into(batch_buffer_, kBatchSize) > 0)
 			{
 				return true;
 			}
@@ -462,7 +471,7 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 				auto dequeue_result = local_queue->try_dequeue();
 				if (dequeue_result.is_ok())
 				{
-					batch.push_back(std::move(dequeue_result.value()));
+					batch_buffer_.push_back(std::move(dequeue_result.value()));
 					return true;
 				}
 
@@ -493,7 +502,7 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 			auto dequeue_result = local_queue->dequeue();
 			if (dequeue_result.is_ok())
 			{
-				batch.push_back(std::move(dequeue_result.value()));
+				batch_buffer_.push_back(std::move(dequeue_result.value()));
 				return true;
 			}
 
@@ -579,9 +588,9 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 			~current_job_guard() { release(); }
 		};
 
-		while (!batch.empty())
+		while (!batch_buffer_.empty())
 		{
-			for (auto& current_job : batch)
+			for (auto& current_job : batch_buffer_)
 			{
 				if (current_job == nullptr)
 				{
@@ -640,7 +649,7 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 				// Preserve explicit user cancellation tokens; attach worker token only if none set.
 				if (!current_job->has_cancellation_token())
 				{
-					current_job->set_cancellation_token(worker_cancellation_token_);
+					current_job->set_cancellation_token(local_worker_token);
 				}
 
 				// Track currently executing job atomically for on_stop_requested()
@@ -781,12 +790,12 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 				}
 			}
 
-			batch.clear();
+			batch_buffer_.clear();
 
 			if (last_error.has_value() ||
 			    local_queue->is_stopped() ||
 			    queue_replacement_pending_.load(std::memory_order_acquire) ||
-			    worker_cancellation_token_.is_cancelled())
+			    local_worker_token.is_cancelled())
 			{
 				break;
 			}
@@ -796,12 +805,12 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 				auto local_result = local_deque_->pop();
 				if (local_result.has_value())
 				{
-					batch.push_back(std::unique_ptr<job>(*local_result));
+					batch_buffer_.push_back(std::unique_ptr<job>(*local_result));
 					continue;
 				}
 			}
 
-			batch = local_queue->dequeue_batch_limited(kBatchSize);
+			(void)local_queue->dequeue_batch_into(batch_buffer_, kBatchSize);
 		}
 
 		if (last_error.has_value())
@@ -863,33 +872,35 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 	 */
 	auto thread_worker::on_stop_requested() -> void
 	{
-		// Cancel the worker's token first
-		// This ensures any future jobs will see cancellation immediately
-		// Jobs receive this token via set_cancellation_token() in do_work()
-		worker_cancellation_token_.cancel();
+		cancellation_token worker_token;
+		cancellation_token job_token;
+		bool has_job_token = false;
 
-		// Acquire mutex to safely access current job
-		// This prevents race condition with do_work() job destruction (Issue #225)
-		std::lock_guard<std::mutex> lock(queue_mutex_);
-
-		// Load the currently executing job pointer atomically
-		auto* job_ptr = current_job_.load(std::memory_order_acquire);
-
-		// If a job is currently executing, cancel it directly
-		if (job_ptr != nullptr)
 		{
-			// Get the job's cancellation token and cancel it
-			// This provides redundancy in case the job cached its token before
-			// we cancelled worker_cancellation_token_
-			auto job_token = job_ptr->get_cancellation_token();
-			job_token.cancel();
+			// Synchronize access to worker_cancellation_token_ and current_job_ (Issue #225)
+			std::lock_guard<std::mutex> lock(queue_mutex_);
+			worker_token = worker_cancellation_token_;
 
-			if (context_.is_logging_enabled(common::interfaces::log_level::debug))
+			auto* job_ptr = current_job_.load(std::memory_order_acquire);
+			if (job_ptr != nullptr)
 			{
-				context_.log(common::interfaces::log_level::debug,
-				            formatter::format("Cancellation requested for job: {} on worker {}",
-				                            job_ptr->get_name(), worker_id_));
+				job_token = job_ptr->get_cancellation_token();
+				has_job_token = true;
+
+				if (context_.is_logging_enabled(common::interfaces::log_level::debug))
+				{
+					context_.log(common::interfaces::log_level::debug,
+					            formatter::format("Cancellation requested for job: {} on worker {}",
+					                            job_ptr->get_name(), worker_id_));
+				}
 			}
+		}
+
+		// Invoke cancellation callbacks outside queue_mutex_
+		worker_token.cancel();
+		if (has_job_token)
+		{
+			job_token.cancel();
 		}
 	}
 
