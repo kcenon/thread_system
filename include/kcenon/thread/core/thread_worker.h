@@ -25,13 +25,14 @@
 #include <kcenon/thread/diagnostics/job_info.h>
 #include <kcenon/thread/diagnostics/execution_event.h>
 
+#include <atomic>
+#include <condition_variable>
+#include <cstdint>
+#include <functional>
 #include <memory>
+#include <mutex>
 #include <optional>
 #include <vector>
-#include <atomic>
-#include <mutex>
-#include <condition_variable>
-#include <functional>
 
 // Forward declarations
 namespace kcenon::thread::diagnostics
@@ -267,6 +268,11 @@ namespace kcenon::thread
 		auto before_start() -> common::VoidResult override;
 
 		/**
+		 * @brief Releases worker-cached queue handle after the thread exits.
+		 */
+		auto after_stop() -> common::VoidResult override;
+
+		/**
 		 * @brief Processes one or more jobs from the queue.
 		 * @return @c common::VoidResult containing an error if the work fails, or success value otherwise.
 		 *
@@ -334,9 +340,10 @@ namespace kcenon::thread
 		 * @brief Pointer to the diagnostics instance for event tracing.
 		 *
 		 * When set, the worker records execution events if tracing is enabled.
-		 * Raw pointer because the diagnostics outlives the worker.
+		 * Raw pointer because the diagnostics outlives the worker; atomic for
+		 * thread-safe lazy initialization from thread_pool::diagnostics().
 		 */
-		diagnostics::thread_pool_diagnostics* diagnostics_{nullptr};
+		std::atomic<diagnostics::thread_pool_diagnostics*> diagnostics_{nullptr};
 
 		/**
 		 * @brief Cancellation token for this worker.
@@ -352,7 +359,7 @@ namespace kcenon::thread
 		 *
 		 * Default is 1 (every job) for backward compatibility.
 		 */
-		std::uint32_t diagnostics_sample_rate_{1};
+		std::atomic<std::uint32_t> diagnostics_sample_rate_{1};
 
 		/**
 		 * @brief Counter for diagnostics sampling.
@@ -375,7 +382,7 @@ namespace kcenon::thread
 		 * @note Raw pointer used because we don't own the job (it's owned by unique_ptr
 		 *       in do_work()). Safe because job lifetime is guaranteed during execution.
 		 */
-		std::atomic<job*> current_job_{nullptr};
+		mutable std::atomic<job*> current_job_{nullptr};
 
 		/**
 		 * @brief Indicates whether the worker is currently idle (not processing a job).
@@ -462,6 +469,31 @@ namespace kcenon::thread
 		 * Protected by queue_mutex_.
 		 */
 		bool queue_being_replaced_{false};
+
+		/**
+		 * @brief Mutex synchronizing sentinel inspection on @c current_job_ during cancellation/diagnostics.
+		 */
+		mutable std::mutex current_job_mutex_;
+
+		/**
+		 * @brief Monotonic generation incremented when @c job_queue_ is replaced.
+		 */
+		std::atomic<std::uint64_t> queue_generation_{0};
+
+		/**
+		 * @brief Worker-thread cache of @c job_queue_ to avoid locking @c queue_mutex_ on every do_work().
+		 */
+		std::shared_ptr<job_queue> worker_cached_queue_;
+
+		/**
+		 * @brief Generation corresponding to @c worker_cached_queue_.
+		 */
+		std::uint64_t worker_cached_generation_{0};
+
+		/**
+		 * @brief Worker-thread cache of @c worker_cancellation_token_ synced under @c queue_mutex_.
+		 */
+		cancellation_token worker_cached_token_{cancellation_token::create_empty()};
 
 		/**
 		 * @brief Lock-free hint checked by batch drain loop when queue replacement begins.

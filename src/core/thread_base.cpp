@@ -174,40 +174,35 @@ namespace kcenon::thread
 					// Phase 2: Main work loop - continues until stop requested and no more work
 					while (!lifecycle_.is_stop_requested() || should_continue_work())
 					{
-						// Update thread state to indicate it's waiting for work
-						lifecycle_.set_state(thread_conditions::Waiting);
+						// Get current wake interval with lock-free atomic load
+						const auto interval = get_wake_interval();
 
-						// Get current wake interval with thread-safe access
-						auto interval = get_wake_interval();
-
-						// Use lifecycle_controller for condition variable operations
-						auto lock = lifecycle_.acquire_lock();
-
-						// Wait strategy depends on whether wake interval is configured
-						if (interval.has_value())
+						// Fast continuation: when running without wake interval and work is ready,
+						// bypass Waiting state transition, lifecycle mutex, and condition wait.
+						if (interval.has_value() || lifecycle_.is_stop_requested() || !should_continue_work())
 						{
-							// Timed wait: wake up after interval OR when condition is met
-							lifecycle_.wait_for(lock, interval.value(),
-								[this]() { return should_continue_work(); });
-						}
-						else
-						{
-							// Indefinite wait: only wake up when condition is met
-							lifecycle_.wait(lock,
-								[this]() { return should_continue_work(); });
-						}
+							lifecycle_.set_state(thread_conditions::Waiting);
 
-						// Check if we should exit the loop
-						if (lifecycle_.is_stop_requested() && !should_continue_work())
-						{
-							// Update state to indicate graceful shutdown in progress
-							lifecycle_.set_state(thread_conditions::Stopping);
-							break;
-						}
+							auto lock = lifecycle_.acquire_lock();
+							if (interval.has_value())
+							{
+								lifecycle_.wait_for(lock, interval.value(),
+									[this]() { return should_continue_work(); });
+							}
+							else
+							{
+								lifecycle_.wait(lock,
+									[this]() { return should_continue_work(); });
+							}
 
-						// Work may acquire application locks also held by stop() callers.
-						// Release the lifecycle lock before work and its error handling.
-						lock.unlock();
+							if (lifecycle_.is_stop_requested() && !should_continue_work())
+							{
+								lifecycle_.set_state(thread_conditions::Stopping);
+								break;
+							}
+
+							lock.unlock();
+						}
 
 						// Execute the actual work with exception protection
 						try

@@ -843,16 +843,17 @@ namespace kcenon::thread
 			}
 
 			diagnostics::job_info info;
+			const auto enq_time = job_ptr->get_enqueue_time();
 			info.job_id = job_ptr->get_job_id();
 			info.job_name = job_ptr->get_name();
 			info.status = diagnostics::job_status::pending;
-			info.enqueue_time = job_ptr->get_enqueue_time();
-			info.start_time = job_ptr->get_enqueue_time(); // Not started yet
+			info.enqueue_time = enq_time;
+			info.start_time = enq_time; // Not started yet
 
-			// Calculate wait time (time since enqueue)
-			info.wait_time = std::chrono::duration_cast<std::chrono::nanoseconds>(
-				now - job_ptr->get_enqueue_time()
-			);
+			// Calculate wait time (time since enqueue) when timestamp was recorded
+			info.wait_time = (enq_time != std::chrono::steady_clock::time_point{})
+				? std::chrono::duration_cast<std::chrono::nanoseconds>(now - enq_time)
+				: std::chrono::nanoseconds{0};
 			info.execution_time = std::chrono::nanoseconds{0}; // Not started yet
 
 			result.push_back(std::move(info));

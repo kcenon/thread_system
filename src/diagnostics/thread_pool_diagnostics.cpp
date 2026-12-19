@@ -3,6 +3,7 @@
 // See the LICENSE file in the project root for full license information.
 
 #include <kcenon/thread/diagnostics/thread_pool_diagnostics.h>
+#include <kcenon/thread/core/job.h>
 #include <kcenon/thread/core/thread_pool.h>
 #include <kcenon/thread/core/thread_worker.h>
 
@@ -25,9 +26,13 @@ namespace kcenon::thread::diagnostics
 	    , tracing_enabled_(config.enable_tracing)
 	    , start_time_(std::chrono::steady_clock::now())
 	{
+		job::active_diagnostics_count_.fetch_add(1, std::memory_order_relaxed);
 	}
 
-	thread_pool_diagnostics::~thread_pool_diagnostics() = default;
+	thread_pool_diagnostics::~thread_pool_diagnostics()
+	{
+		job::active_diagnostics_count_.fetch_sub(1, std::memory_order_relaxed);
+	}
 
 	// =========================================================================
 	// Thread Dump

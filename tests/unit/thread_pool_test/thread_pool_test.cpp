@@ -9,6 +9,7 @@
 #include <kcenon/thread/core/callback_job.h>
 #include <kcenon/thread/core/cancellation_token.h>
 #include <kcenon/thread/core/thread_logger.h>
+#include <kcenon/thread/diagnostics/thread_pool_diagnostics.h>
 #include <kcenon/thread/interfaces/thread_context.h>
 #include <kcenon/thread/metrics/metrics_base.h>
 #include <kcenon/thread/metrics/thread_pool_metrics.h>
@@ -932,6 +933,206 @@ TEST(thread_pool_test, SingleEnqueueBurstWakesParallelWorkers)
             lock, std::chrono::seconds(2),
             [&]() { return finished.load(std::memory_order_acquire) >= kWorkers; });
         EXPECT_TRUE(all_done) << "Round " << round << " stalled waiting for chained worker wakeup";
+    }
+
+    EXPECT_TRUE(pool->stop().is_ok());
+}
+
+// Tests for Issue #814: metrics cache-line packing, burst TLS get_job_queue()
+// fallback, lazy diagnostics propagation, and sentinel-CAS inspection stress.
+TEST(thread_pool_test, MetricsCacheLinePackingAndAlignment)
+{
+    static_assert(alignof(metrics::MetricsBase) >= 64);
+    static_assert(alignof(metrics::ThreadPoolMetrics) >= 64);
+    static_assert(sizeof(metrics::ThreadPoolMetrics) <= 256,
+        "ThreadPoolMetrics should stay compactly packed by writer role");
+    SUCCEED();
+}
+
+TEST(thread_pool_test, JobGetJobQueueFallbackWithinWorkerBurst)
+{
+    auto pool = std::make_shared<thread_pool>("tls_queue_scope_test");
+    ASSERT_TRUE(pool->enqueue(std::make_unique<thread_worker>()).is_ok());
+    ASSERT_TRUE(pool->start().is_ok());
+
+    std::atomic<bool> queue_matched{false};
+    std::mutex done_mutex;
+    std::condition_variable done_cv;
+    bool done{false};
+
+    class probing_job : public job
+    {
+    public:
+        probing_job(std::shared_ptr<job_queue> expected,
+                    std::atomic<bool>& matched,
+                    std::mutex& mtx,
+                    std::condition_variable& cv,
+                    bool& done_flag)
+            : job("probing_job")
+            , expected_(std::move(expected))
+            , matched_(matched)
+            , mtx_(mtx)
+            , cv_(cv)
+            , done_(done_flag)
+        {
+        }
+
+        auto do_work() -> common::VoidResult override
+        {
+            matched_.store(get_job_queue().get() == expected_.get(), std::memory_order_release);
+            {
+                std::lock_guard<std::mutex> lock(mtx_);
+                done_ = true;
+            }
+            cv_.notify_one();
+            return common::ok();
+        }
+
+    private:
+        std::shared_ptr<job_queue> expected_;
+        std::atomic<bool>& matched_;
+        std::mutex& mtx_;
+        std::condition_variable& cv_;
+        bool& done_;
+    };
+
+    auto expected_queue = pool->get_job_queue();
+    ASSERT_TRUE(pool->enqueue(
+        std::make_unique<probing_job>(expected_queue, queue_matched, done_mutex, done_cv, done)).is_ok());
+
+    {
+        std::unique_lock<std::mutex> lock(done_mutex);
+        ASSERT_TRUE(done_cv.wait_for(lock, std::chrono::seconds(2), [&]() { return done; }));
+    }
+
+    EXPECT_TRUE(queue_matched.load(std::memory_order_acquire));
+    EXPECT_TRUE(pool->stop().is_ok());
+}
+
+TEST(thread_pool_test, LazyDiagnosticsPropagatesToRunningWorkers)
+{
+    auto pool = std::make_shared<thread_pool>("lazy_diag_test");
+    for (int i = 0; i < 2; ++i)
+    {
+        ASSERT_TRUE(pool->enqueue(std::make_unique<thread_worker>()).is_ok());
+    }
+    ASSERT_TRUE(pool->start().is_ok());
+
+    // First job runs while diagnostics has not yet been initialized
+    std::atomic<int> first_done{0};
+    std::mutex m1;
+    std::condition_variable cv1;
+    ASSERT_TRUE(pool->enqueue(std::make_unique<callback_job>([&]() -> common::VoidResult {
+        first_done.fetch_add(1, std::memory_order_release);
+        std::lock_guard<std::mutex> lock(m1);
+        cv1.notify_one();
+        return common::ok();
+    })).is_ok());
+    {
+        std::unique_lock<std::mutex> lock(m1);
+        ASSERT_TRUE(cv1.wait_for(lock, std::chrono::seconds(2), [&]() {
+            return first_done.load(std::memory_order_acquire) == 1;
+        }));
+    }
+
+    // Now lazily initialize diagnostics and enable tracing while workers are live
+    pool->diagnostics().enable_tracing(true, 64);
+
+    std::atomic<int> second_done{0};
+    std::mutex m2;
+    std::condition_variable cv2;
+    ASSERT_TRUE(pool->enqueue(std::make_unique<callback_job>([&]() -> common::VoidResult {
+        second_done.fetch_add(1, std::memory_order_release);
+        std::lock_guard<std::mutex> lock(m2);
+        cv2.notify_one();
+        return common::ok();
+    }, "traced_after_start")).is_ok());
+    {
+        std::unique_lock<std::mutex> lock(m2);
+        ASSERT_TRUE(cv2.wait_for(lock, std::chrono::seconds(2), [&]() {
+            return second_done.load(std::memory_order_acquire) == 1;
+        }));
+    }
+
+    const auto events = pool->diagnostics().get_recent_events(32);
+    EXPECT_FALSE(events.empty());
+
+    EXPECT_TRUE(pool->stop().is_ok());
+}
+
+TEST(thread_pool_test, ConcurrentJobInfoInspectionUnderLoadIsRaceFree)
+{
+    auto pool = std::make_shared<thread_pool>("sentinel_inspect_test");
+    for (int i = 0; i < 4; ++i)
+    {
+        ASSERT_TRUE(pool->enqueue(std::make_unique<thread_worker>()).is_ok());
+    }
+    ASSERT_TRUE(pool->start().is_ok());
+
+    std::atomic<bool> stop_inspector{false};
+    std::thread inspector([&]() {
+        while (!stop_inspector.load(std::memory_order_acquire))
+        {
+            const auto states = pool->collect_worker_diagnostics();
+            EXPECT_EQ(states.size(), 4u);
+        }
+    });
+
+    constexpr int kJobs = 500;
+    std::atomic<int> completed{0};
+    std::mutex done_mutex;
+    std::condition_variable done_cv;
+
+    for (int i = 0; i < kJobs; ++i)
+    {
+        ASSERT_TRUE(pool->enqueue(std::make_unique<callback_job>([&]() -> common::VoidResult {
+            if (completed.fetch_add(1, std::memory_order_acq_rel) + 1 == kJobs)
+            {
+                std::lock_guard<std::mutex> lock(done_mutex);
+                done_cv.notify_one();
+            }
+            return common::ok();
+        })).is_ok());
+    }
+
+    {
+        std::unique_lock<std::mutex> lock(done_mutex);
+        ASSERT_TRUE(done_cv.wait_for(lock, std::chrono::seconds(5), [&]() {
+            return completed.load(std::memory_order_acquire) >= kJobs;
+        }));
+    }
+
+    stop_inspector.store(true, std::memory_order_release);
+    inspector.join();
+    EXPECT_TRUE(pool->stop().is_ok());
+}
+
+TEST(thread_pool_test, ConcurrentLazyDiagnosticsInitIsRaceFree)
+{
+    auto pool = std::make_shared<thread_pool>("concurrent_diag_init_test");
+    for (int i = 0; i < 4; ++i)
+    {
+        ASSERT_TRUE(pool->enqueue(std::make_unique<thread_worker>()).is_ok());
+    }
+    ASSERT_TRUE(pool->start().is_ok());
+
+    constexpr int kThreads = 8;
+    std::latch start_gate(kThreads);
+    std::vector<std::thread> threads;
+    threads.reserve(kThreads);
+    for (int i = 0; i < kThreads; ++i)
+    {
+        threads.emplace_back([&]() {
+            start_gate.arrive_and_wait();
+            for (int iter = 0; iter < 50; ++iter)
+            {
+                EXPECT_TRUE(pool->diagnostics().is_healthy());
+            }
+        });
+    }
+    for (auto& t : threads)
+    {
+        t.join();
     }
 
     EXPECT_TRUE(pool->stop().is_ok());
