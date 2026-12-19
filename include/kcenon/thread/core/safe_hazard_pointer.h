@@ -234,7 +234,7 @@ public:
             return;
         }
 
-        retired_entry entry{p, reclaim, std::move(context)};
+        retired_entry entry{p, reclaim, std::move(context), nullptr};
         retired_count_.fetch_add(1, std::memory_order_relaxed);
 
         thread_cache* cache = local_cache();
@@ -276,6 +276,63 @@ public:
                 }
             },
             std::move(callback));
+    }
+
+    using context_pin_function = std::shared_ptr<void> (*)(void* pin_arg);
+
+    /**
+     * @brief Retire a pointer with a per-thread pinned context
+     * @param p Pointer to retire
+     * @param reclaim Function that reclaims the object
+     * @param raw_context Raw context pointer passed to @p reclaim
+     * @param pin_fn Callback producing a shared_ptr to keep @p raw_context alive,
+     *        invoked only when @p raw_context is not already pinned by this thread
+     * @param pin_arg Argument passed to @p pin_fn
+     *
+     * Avoids copying a shared_ptr on every retire call when multiple objects
+     * share the same context on a thread.
+     */
+    void retire_pinned(void* p,
+                       reclaim_function reclaim,
+                       void* raw_context,
+                       context_pin_function pin_fn,
+                       void* pin_arg) {
+        if (p == nullptr || reclaim == nullptr) {
+            return;
+        }
+
+        thread_cache* cache = local_cache();
+        if (cache == nullptr) {
+            std::shared_ptr<void> ctx = (pin_fn != nullptr) ? pin_fn(pin_arg) : nullptr;
+            retired_entry entry{p, reclaim, std::move(ctx), nullptr};
+            retired_count_.fetch_add(1, std::memory_order_relaxed);
+            std::lock_guard<std::mutex> lock(orphan_mutex_);
+            orphans_.push_back(std::move(entry));
+            orphan_count_.store(orphans_.size(), std::memory_order_relaxed);
+            return;
+        }
+
+        if (raw_context != nullptr && pin_fn != nullptr) {
+            bool found = false;
+            for (auto& pinned : cache->pinned) {
+                if (pinned.raw == raw_context) {
+                    ++pinned.count;
+                    found = true;
+                    break;
+                }
+            }
+            if (!found) {
+                cache->pinned.push_back(
+                    thread_cache::pinned_context{raw_context, pin_fn(pin_arg), 1});
+            }
+        }
+
+        retired_entry entry{p, reclaim, nullptr, raw_context};
+        retired_count_.fetch_add(1, std::memory_order_relaxed);
+        cache->retired.push_back(std::move(entry));
+        if (cache->retired.size() >= collect_threshold()) {
+            collect_local(*cache, false);
+        }
     }
 
     /**
@@ -341,16 +398,24 @@ private:
         void* object;
         reclaim_function reclaim;
         std::shared_ptr<void> context;
+        void* raw_context{nullptr};
     };
 
     /**
      * @brief State of one thread, reached through local_cache()
      */
     struct thread_cache {
+        struct pinned_context {
+            void* raw{nullptr};
+            std::shared_ptr<void> owner;
+            std::size_t count{0};
+        };
+
         std::array<safe_hazard_pointer_record*, RESERVED_RECORDS_PER_THREAD> records{};
         std::vector<retired_entry> retired;
         std::vector<retired_entry> scanning;  ///< entries taken out by a collection
         std::vector<void*> hazards;           ///< scratch for the hazard snapshot
+        std::vector<pinned_context> pinned;   ///< contexts pinned across retired entries
         bool collecting{false};
     };
 
@@ -537,14 +602,25 @@ private:
         }
 
         if (cache.retired.empty()) {
+            cache.pinned.clear();
             return;
         }
 
         std::lock_guard<std::mutex> lock(orphan_mutex_);
         for (auto& entry : cache.retired) {
+            if (entry.raw_context != nullptr && !entry.context) {
+                for (const auto& pinned : cache.pinned) {
+                    if (pinned.raw == entry.raw_context) {
+                        entry.context = pinned.owner;
+                        break;
+                    }
+                }
+                entry.raw_context = nullptr;
+            }
             orphans_.push_back(std::move(entry));
         }
         cache.retired.clear();
+        cache.pinned.clear();
         orphan_count_.store(orphans_.size(), std::memory_order_relaxed);
     }
 
@@ -617,7 +693,19 @@ private:
             if (std::binary_search(cache.hazards.begin(), cache.hazards.end(), entry.object)) {
                 cache.retired.push_back(std::move(entry));  // still protected
             } else {
-                entry.reclaim(entry.object, entry.context.get());
+                void* ctx = entry.context ? entry.context.get() : entry.raw_context;
+                entry.reclaim(entry.object, ctx);
+                if (entry.raw_context != nullptr && !entry.context) {
+                    for (std::size_t idx = 0; idx < cache.pinned.size(); ++idx) {
+                        if (cache.pinned[idx].raw == entry.raw_context) {
+                            if (--cache.pinned[idx].count == 0) {
+                                cache.pinned[idx] = std::move(cache.pinned.back());
+                                cache.pinned.pop_back();
+                            }
+                            break;
+                        }
+                    }
+                }
                 ++reclaimed;
             }
         }

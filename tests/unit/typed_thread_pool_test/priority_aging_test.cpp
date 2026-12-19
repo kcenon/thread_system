@@ -9,10 +9,14 @@
 #include <kcenon/thread/impl/typed_pool/aging_typed_job_queue.h>
 #include <kcenon/thread/impl/typed_pool/typed_thread_pool.h>
 #include <kcenon/thread/impl/typed_pool/typed_thread_worker.h>
+#include <kcenon/thread/core/callback_job.h>
 
 #include <atomic>
 #include <chrono>
+#include <latch>
+#include <memory>
 #include <thread>
+#include <vector>
 
 using namespace kcenon::thread;
 using namespace kcenon::common;
@@ -384,4 +388,200 @@ TEST(aging_curve_test, logarithmic_curve)
 
 	auto queue = std::make_shared<aging_typed_job_queue_t<job_types>>(config);
 	EXPECT_EQ(queue->get_aging_config().curve, aging_curve::logarithmic);
+}
+
+// Regression test for Issue #807:
+// 1. Concurrent dequeue() and dequeue(types) racing on the last job must never
+//    deadlock future enqueue() or stop() calls while holding queues_mutex_.
+// 2. Concurrent get_or_create_queue() across multiple priorities and
+//    unregister_aging_job() O(1) swap-and-pop must remain race-free even while
+//    background aging ticks run.
+TEST(aging_typed_job_queue_regression_test, concurrent_dequeue_enqueue_and_stop_no_deadlock)
+{
+	priority_aging_config config{
+		.enabled = true,
+		.aging_interval = std::chrono::milliseconds{5},
+		.priority_boost_per_interval = 1,
+		.max_priority_boost = 2
+	};
+
+	auto queue = std::make_shared<aging_typed_job_queue_t<job_types>>(config);
+	queue->start_aging();
+
+	constexpr int num_producers = 4;
+	constexpr int num_consumers = 4;
+	constexpr int jobs_per_producer = 250;
+	const std::vector<job_types> priorities{
+		job_types::RealTime,
+		job_types::Batch,
+		job_types::Background
+	};
+
+	std::atomic<int> produced{0};
+	std::atomic<int> consumed{0};
+	std::atomic<bool> producers_done{false};
+	std::latch start_gate(num_producers + num_consumers);
+
+	std::vector<std::thread> consumers;
+	consumers.reserve(num_consumers);
+	for (int c = 0; c < num_consumers; ++c)
+	{
+		consumers.emplace_back([&, c]() {
+			start_gate.arrive_and_wait();
+			int iter = 0;
+			while (!producers_done.load(std::memory_order_acquire) || !queue->empty(priorities))
+			{
+				if ((iter++ % 2) == 0)
+				{
+					auto res = queue->dequeue();
+					if (res.is_ok())
+					{
+						(void)res.value()->do_work();
+						consumed.fetch_add(1, std::memory_order_relaxed);
+						continue;
+					}
+				}
+				else
+				{
+					auto res = queue->dequeue(priorities);
+					if (res.is_ok())
+					{
+						(void)res.value()->do_work();
+						consumed.fetch_add(1, std::memory_order_relaxed);
+						continue;
+					}
+				}
+				if ((iter % 16) == 0 && (c % 2) == 0)
+				{
+					queue->apply_aging();
+				}
+				std::this_thread::yield();
+			}
+		});
+	}
+
+	std::vector<std::thread> producers;
+	producers.reserve(num_producers);
+	for (int p = 0; p < num_producers; ++p)
+	{
+		producers.emplace_back([&, p]() {
+			start_gate.arrive_and_wait();
+			for (int i = 0; i < jobs_per_producer; ++i)
+			{
+				const auto prio = priorities[static_cast<std::size_t>(p + i) % priorities.size()];
+				auto j = std::make_unique<aging_typed_job_t<job_types>>(
+					prio,
+					[]() -> VoidResult { return ok(); }
+				);
+				if (queue->enqueue(std::move(j)).is_ok())
+				{
+					produced.fetch_add(1, std::memory_order_relaxed);
+				}
+			}
+		});
+	}
+
+	for (auto& t : producers)
+	{
+		t.join();
+	}
+	producers_done.store(true, std::memory_order_release);
+	for (auto& t : consumers)
+	{
+		t.join();
+	}
+
+	// Drain any straggling jobs and verify aging vector cleanup triggers no UAF
+	while (true)
+	{
+		auto rem = queue->dequeue();
+		if (rem.is_err())
+		{
+			break;
+		}
+		(void)rem.value()->do_work();
+		consumed.fetch_add(1, std::memory_order_relaxed);
+	}
+	queue->apply_aging();
+	queue->stop();
+	queue->stop_aging();
+
+	EXPECT_EQ(produced.load(), num_producers * jobs_per_producer);
+	EXPECT_EQ(consumed.load(), produced.load());
+}
+
+// Regression test for Issue #807: verify base job conversions and typed dequeues
+// never leak job instances when dynamic_cast<typed_job_t*> returns nullptr.
+TEST(aging_typed_job_queue_regression_test, base_job_enqueue_dequeue_no_leak)
+{
+	priority_aging_config config{
+		.enabled = true,
+		.aging_interval = std::chrono::milliseconds{50}
+	};
+	auto queue = std::make_shared<aging_typed_job_queue_t<job_types>>(config);
+
+	std::atomic<int> live_count{0};
+	constexpr int total_plain_jobs = 8;
+
+	for (int i = 0; i < total_plain_jobs; ++i)
+	{
+		live_count.fetch_add(1, std::memory_order_relaxed);
+		auto tracker = std::shared_ptr<void>(nullptr, [&live_count](void*) {
+			live_count.fetch_sub(1, std::memory_order_relaxed);
+		});
+		std::unique_ptr<job> base_job = std::make_unique<callback_job>(
+			[tracker]() -> VoidResult {
+				(void)tracker;
+				return ok();
+			},
+			"plain_base_job"
+		);
+		ASSERT_TRUE(queue->enqueue(std::move(base_job)).is_ok());
+	}
+
+	const std::vector<job_types> all_types{
+		job_types::RealTime,
+		job_types::Batch,
+		job_types::Background
+	};
+
+	// Untyped dequeue returns the plain job cleanly
+	for (int i = 0; i < total_plain_jobs / 2; ++i)
+	{
+		auto res = queue->dequeue();
+		ASSERT_TRUE(res.is_ok());
+		ASSERT_TRUE(res.value()->do_work().is_ok());
+	}
+
+	// Typed dequeue skips non-typed jobs safely without leaking ownership
+	for (int i = 0; i < total_plain_jobs / 2; ++i)
+	{
+		auto res = queue->dequeue(all_types);
+		EXPECT_TRUE(res.is_err());
+	}
+	EXPECT_EQ(live_count.load(), 0);
+
+	// Enqueueing a typed job still succeeds via typed dequeue
+	{
+		live_count.fetch_add(1, std::memory_order_relaxed);
+		auto tracker = std::shared_ptr<void>(nullptr, [&live_count](void*) {
+			live_count.fetch_sub(1, std::memory_order_relaxed);
+		});
+		auto typed_job = std::make_unique<aging_typed_job_t<job_types>>(
+			job_types::Batch,
+			[tracker]() -> VoidResult {
+				(void)tracker;
+				return ok();
+			}
+		);
+		ASSERT_TRUE(queue->enqueue(std::move(typed_job)).is_ok());
+	}
+	{
+		auto res = queue->dequeue(all_types);
+		ASSERT_TRUE(res.is_ok());
+		ASSERT_TRUE(res.value()->do_work().is_ok());
+	}
+
+	EXPECT_EQ(live_count.load(), 0);
+	queue->stop();
 }

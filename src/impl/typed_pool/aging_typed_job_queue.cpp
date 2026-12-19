@@ -319,7 +319,8 @@ namespace kcenon::thread
 		auto it = std::find(aging_jobs_.begin(), aging_jobs_.end(), job);
 		if (it != aging_jobs_.end())
 		{
-			aging_jobs_.erase(it);
+			*it = aging_jobs_.back();
+			aging_jobs_.pop_back();
 		}
 	}
 
@@ -364,12 +365,20 @@ namespace kcenon::thread
 	template <typename job_type>
 	auto aging_typed_job_queue_t<job_type>::get_or_create_queue(const job_type& type) -> queue_type*
 	{
-		std::unique_lock lock(queues_mutex_);
-		auto it = job_queues_.find(type);
-		if (it == job_queues_.end())
 		{
-			auto [new_it, inserted] = job_queues_.emplace(type, std::make_unique<queue_type>());
-			return new_it->second.get();
+			std::shared_lock read_lock(queues_mutex_);
+			auto it = job_queues_.find(type);
+			if (it != job_queues_.end())
+			{
+				return it->second.get();
+			}
+		}
+
+		std::unique_lock write_lock(queues_mutex_);
+		auto [it, inserted] = job_queues_.try_emplace(type, nullptr);
+		if (inserted)
+		{
+			it->second = std::make_unique<queue_type>();
 		}
 		return it->second.get();
 	}
@@ -445,50 +454,77 @@ namespace kcenon::thread
 	template <typename job_type>
 	auto aging_typed_job_queue_t<job_type>::dequeue() -> common::Result<std::unique_ptr<job>>
 	{
-		std::shared_lock lock(queues_mutex_);
-
-		for (auto& [type, queue] : job_queues_)
-		{
-			if (queue && !queue->empty())
-			{
-				auto result = queue->dequeue();
-				if (result.is_ok())
-				{
-					return result;
-				}
-			}
-		}
-
-		return common::error_info{
+		common::Result<std::unique_ptr<job>> dequeued_result = common::error_info{
 			static_cast<int>(error_code::job_invalid),
 			"No job available",
 			"thread_system"
 		};
+
+		{
+			std::shared_lock lock(queues_mutex_);
+
+			for (auto& [type, queue] : job_queues_)
+			{
+				if (queue)
+				{
+					auto result = queue->try_dequeue();
+					if (result.is_ok())
+					{
+						dequeued_result = std::move(result);
+						break;
+					}
+				}
+			}
+		}
+
+		if (dequeued_result.is_ok())
+		{
+			if (auto* aging_ptr = dynamic_cast<aging_typed_job_t<job_type>*>(dequeued_result.value().get()))
+			{
+				unregister_aging_job(aging_ptr);
+			}
+		}
+
+		return dequeued_result;
 	}
 
 	template <typename job_type>
 	auto aging_typed_job_queue_t<job_type>::try_dequeue_from_priority(const job_type& priority)
 		-> std::optional<std::unique_ptr<typed_job_t<job_type>>>
 	{
-		std::shared_lock lock(queues_mutex_);
+		common::Result<std::unique_ptr<job>> result = common::error_info{
+			static_cast<int>(error_code::job_invalid),
+			"No job available",
+			"thread_system"
+		};
 
-		auto it = job_queues_.find(priority);
-		if (it == job_queues_.end() || !it->second || it->second->empty())
 		{
-			return std::nullopt;
+			std::shared_lock lock(queues_mutex_);
+
+			auto it = job_queues_.find(priority);
+			if (it == job_queues_.end() || !it->second)
+			{
+				return std::nullopt;
+			}
+
+			result = it->second->try_dequeue();
 		}
 
-		auto result = it->second->dequeue();
 		if (result.is_err())
 		{
 			return std::nullopt;
 		}
 
-		auto job = std::move(result.value());
-		// Cast back to typed_job_t if possible
-		auto* typed_ptr = dynamic_cast<typed_job_t<job_type>*>(job.release());
-		if (typed_ptr)
+		auto dequeued_job = std::move(result.value());
+		if (auto* aging_ptr = dynamic_cast<aging_typed_job_t<job_type>*>(dequeued_job.get()))
 		{
+			unregister_aging_job(aging_ptr);
+		}
+
+		// Check dynamic_cast before releasing unique_ptr ownership to prevent leaks
+		if (auto* typed_ptr = dynamic_cast<typed_job_t<job_type>*>(dequeued_job.get()))
+		{
+			dequeued_job.release();
 			return std::unique_ptr<typed_job_t<job_type>>(typed_ptr);
 		}
 

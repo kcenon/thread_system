@@ -14,8 +14,11 @@
 #include <kcenon/thread/core/job.h>
 #include <kcenon/thread/core/job_builder.h>
 #include <kcenon/thread/core/callback_job.h>
+#include <kcenon/thread/core/cancellation_token.h>
 #include <atomic>
+#include <cstdint>
 #include <string>
+#include <vector>
 
 using namespace kcenon::thread;
 
@@ -1074,4 +1077,74 @@ TEST_F(JobBuilderTest, FromCustomJobTypeWithCallbacks)
 	EXPECT_TRUE(result.is_ok());
 	EXPECT_TRUE(callback_invoked);
 	EXPECT_TRUE(received_result_ok);
+}
+
+// Regression test for Issue #808: default job construction avoids shared_ptr
+// allocation via cancellation_token::create_empty(), and null-token ops are safe.
+TEST_F(JobCompositionTest, DefaultJobUsesEmptyCancellationToken)
+{
+	auto plain = std::make_unique<callback_job>([]() { return kcenon::common::ok(); });
+	EXPECT_FALSE(plain->has_cancellation_token());
+	EXPECT_TRUE(plain->get_cancellation_token().is_empty());
+	EXPECT_FALSE(plain->get_cancellation_token().is_cancelled());
+
+	auto empty = cancellation_token::create_empty();
+	EXPECT_TRUE(empty.is_empty());
+	empty.cancel();
+	EXPECT_FALSE(empty.is_cancelled());
+
+	bool cb_called = false;
+	empty.register_callback([&cb_called]() { cb_called = true; });
+	EXPECT_FALSE(cb_called);
+
+	auto live = cancellation_token::create();
+	auto linked = cancellation_token::create_linked({empty, live});
+	EXPECT_FALSE(linked.is_empty());
+	EXPECT_FALSE(linked.is_cancelled());
+	live.cancel();
+	EXPECT_TRUE(linked.is_cancelled());
+
+	plain->with_cancellation(linked);
+	EXPECT_TRUE(plain->has_cancellation_token());
+	EXPECT_TRUE(plain->get_cancellation_token().is_cancelled());
+}
+
+// Regression test for Issue #808: callback_job rvalue/move constructors.
+TEST_F(JobCompositionTest, CallbackJobMoveConstructionAndRvalueData)
+{
+	std::atomic<int> hits{0};
+	std::function<kcenon::common::VoidResult(void)> void_fn =
+		[&hits]() -> kcenon::common::VoidResult {
+			hits.fetch_add(1, std::memory_order_relaxed);
+			return kcenon::common::ok();
+		};
+	callback_job j1(std::move(void_fn), "moved_void_cb");
+	callback_job j1_moved(std::move(j1));
+	EXPECT_TRUE(j1_moved.do_work().is_ok());
+	EXPECT_EQ(hits.load(), 1);
+
+	std::function<std::optional<std::string>(void)> opt_fn =
+		[&hits]() -> std::optional<std::string> {
+			hits.fetch_add(1, std::memory_order_relaxed);
+			return std::nullopt;
+		};
+	callback_job j2(std::move(opt_fn), "moved_opt_cb");
+	EXPECT_TRUE(j2.do_work().is_ok());
+	EXPECT_EQ(hits.load(), 2);
+
+	std::vector<std::uint8_t> payload{1, 2, 3, 4};
+	std::size_t observed_sum = 0;
+	callback_job j3(
+		[&observed_sum](const std::vector<std::uint8_t>& data) -> kcenon::common::VoidResult {
+			for (auto b : data)
+			{
+				observed_sum += b;
+			}
+			return kcenon::common::ok();
+		},
+		std::move(payload),
+		"moved_data_cb");
+	EXPECT_TRUE(payload.empty());
+	EXPECT_TRUE(j3.do_work().is_ok());
+	EXPECT_EQ(observed_sum, 10u);
 }

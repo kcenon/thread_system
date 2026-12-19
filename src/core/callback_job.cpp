@@ -59,6 +59,18 @@ namespace kcenon::thread
 	{
 	}
 
+	callback_job::callback_job(std::function<std::optional<std::string>(void)>&& callback,
+							   const std::string& name)
+		: job(name), callback_([cb = std::move(callback)](void) -> common::VoidResult {
+			auto result = cb();
+			if (result.has_value()) {
+				return common::error_info{static_cast<int>(error_code::job_execution_failed), result.value(), "thread_system"};
+			}
+			return common::ok();
+		}), data_callback_(nullptr)
+	{
+	}
+
 	/**
 	 * @brief Constructs a callback job with modern result_void-returning callback.
 	 * 
@@ -80,6 +92,13 @@ namespace kcenon::thread
 		const std::function<common::VoidResult(void)>& callback,
 		const std::string& name)
 		: job(name), callback_(callback), data_callback_(nullptr)
+	{
+	}
+
+	callback_job::callback_job(
+		std::function<common::VoidResult(void)>&& callback,
+		const std::string& name)
+		: job(name), callback_(std::move(callback)), data_callback_(nullptr)
 	{
 	}
 
@@ -121,6 +140,32 @@ namespace kcenon::thread
 	{
 	}
 
+	callback_job::callback_job(
+		std::function<std::optional<std::string>(const std::vector<uint8_t>&)>&& data_callback,
+		const std::vector<uint8_t>& data, const std::string& name)
+		: job(data, name), callback_(nullptr), data_callback_([cb = std::move(data_callback)](const std::vector<uint8_t>& callback_data) -> common::VoidResult {
+			auto result = cb(callback_data);
+			if (result.has_value()) {
+				return common::error_info{static_cast<int>(error_code::job_execution_failed), result.value(), "thread_system"};
+			}
+			return common::ok();
+		})
+	{
+	}
+
+	callback_job::callback_job(
+		std::function<std::optional<std::string>(const std::vector<uint8_t>&)>&& data_callback,
+		std::vector<uint8_t>&& data, const std::string& name)
+		: job(std::move(data), name), callback_(nullptr), data_callback_([cb = std::move(data_callback)](const std::vector<uint8_t>& callback_data) -> common::VoidResult {
+			auto result = cb(callback_data);
+			if (result.has_value()) {
+				return common::error_info{static_cast<int>(error_code::job_execution_failed), result.value(), "thread_system"};
+			}
+			return common::ok();
+		})
+	{
+	}
+
 	/**
 	 * @brief Constructs a data-based callback job with modern error handling.
 	 * 
@@ -143,6 +188,20 @@ namespace kcenon::thread
 		const std::function<common::VoidResult(const std::vector<uint8_t>&)>& data_callback,
 		const std::vector<uint8_t>& data, const std::string& name)
 		: job(data, name), callback_(nullptr), data_callback_(data_callback)
+	{
+	}
+
+	callback_job::callback_job(
+		std::function<common::VoidResult(const std::vector<uint8_t>&)>&& data_callback,
+		const std::vector<uint8_t>& data, const std::string& name)
+		: job(data, name), callback_(nullptr), data_callback_(std::move(data_callback))
+	{
+	}
+
+	callback_job::callback_job(
+		std::function<common::VoidResult(const std::vector<uint8_t>&)>&& data_callback,
+		std::vector<uint8_t>&& data, const std::string& name)
+		: job(std::move(data), name), callback_(nullptr), data_callback_(std::move(data_callback))
 	{
 	}
 

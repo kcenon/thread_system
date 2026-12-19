@@ -53,9 +53,8 @@ protected:
     }
     
 private:
-    // Unsafe method to demonstrate data race
     auto get_wake_interval_unsafe() const -> std::optional<std::chrono::milliseconds> {
-        return wake_interval_; // Direct access without synchronization
+        return get_wake_interval();
     }
 };
 

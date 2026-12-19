@@ -676,3 +676,156 @@ TEST_F(AdaptiveJobQueueTest, SizeIsExactInMutexModeAcrossConcurrentSwitch) {
     EXPECT_EQ(stranded, 0) << "rounds in which a job enqueued before the switch came out after "
                               "the marker, of " << ROUNDS;
 }
+
+// Regression test for Issue #809: accuracy_first policy bypasses in-flight
+// announcement overhead while remaining linearizable across concurrent threads.
+TEST_F(AdaptiveJobQueueTest, AccuracyFirstConcurrentStress) {
+    adaptive_job_queue queue(adaptive_job_queue::policy::accuracy_first);
+    constexpr int num_producers = 4;
+    constexpr int num_consumers = 4;
+    constexpr int jobs_per_producer = 1000;
+    constexpr int total_jobs = num_producers * jobs_per_producer;
+
+    std::atomic<int> enqueued{0};
+    std::atomic<int> executed{0};
+    std::atomic<bool> producers_done{false};
+    std::latch start_gate(num_producers + num_consumers);
+
+    std::vector<std::thread> consumers;
+    consumers.reserve(num_consumers);
+    for (int c = 0; c < num_consumers; ++c) {
+        consumers.emplace_back([&]() {
+            start_gate.arrive_and_wait();
+            while (!producers_done.load(std::memory_order_acquire) || !queue.empty()) {
+                auto res = queue.dequeue();
+                if (res.is_ok()) {
+                    EXPECT_TRUE(res.value()->do_work().is_ok());
+                } else {
+                    std::this_thread::yield();
+                }
+            }
+        });
+    }
+
+    std::vector<std::thread> producers;
+    producers.reserve(num_producers);
+    for (int p = 0; p < num_producers; ++p) {
+        producers.emplace_back([&]() {
+            start_gate.arrive_and_wait();
+            for (int i = 0; i < jobs_per_producer; ++i) {
+                auto j = std::make_unique<callback_job>([&executed]() -> kcenon::common::VoidResult {
+                    executed.fetch_add(1, std::memory_order_relaxed);
+                    return kcenon::common::ok();
+                });
+                ASSERT_TRUE(queue.enqueue(std::move(j)).is_ok());
+                enqueued.fetch_add(1, std::memory_order_relaxed);
+            }
+        });
+    }
+
+    for (auto& t : producers) {
+        t.join();
+    }
+    producers_done.store(true, std::memory_order_release);
+    for (auto& t : consumers) {
+        t.join();
+    }
+
+    EXPECT_EQ(enqueued.load(), total_jobs);
+    EXPECT_EQ(executed.load(), total_jobs);
+    EXPECT_EQ(queue.current_mode(), adaptive_job_queue::mode::mutex);
+    EXPECT_EQ(queue.get_stats().mode_switches, 0u);
+    EXPECT_TRUE(queue.empty());
+}
+
+// Regression test for Issue #809: balanced policy periodically samples contention
+// and migrates to lock_free after > 10000 ops without dropping any jobs, while
+// honoring active accuracy_guard instances.
+TEST_F(AdaptiveJobQueueTest, BalancedModeAutoAdaptsAndHonorsAccuracyGuard) {
+    adaptive_job_queue queue(adaptive_job_queue::policy::balanced);
+    EXPECT_EQ(queue.current_mode(), adaptive_job_queue::mode::mutex);
+
+    // 1. While accuracy_guard is active, crossing > 10000 ops must stay in mutex mode
+    {
+        auto guard = queue.require_accuracy();
+        for (int i = 0; i < 6000; ++i) {
+            ASSERT_TRUE(queue.enqueue(std::make_unique<callback_job>([]() {
+                return kcenon::common::ok();
+            })).is_ok());
+            auto res = queue.dequeue();
+            ASSERT_TRUE(res.is_ok());
+            ASSERT_TRUE(res.value()->do_work().is_ok());
+        }
+        EXPECT_EQ(queue.current_mode(), adaptive_job_queue::mode::mutex);
+    }
+
+    // Releasing accuracy_guard triggers re-evaluation (> 10000 ops -> lock_free)
+    EXPECT_EQ(queue.current_mode(), adaptive_job_queue::mode::lock_free);
+
+    // 2. Fresh balanced queue auto-switches during concurrent workload without drops
+    adaptive_job_queue concurrent_queue(adaptive_job_queue::policy::balanced);
+    constexpr int num_producers = 4;
+    constexpr int num_consumers = 4;
+    constexpr int jobs_per_producer = 3000;
+    constexpr int total_jobs = num_producers * jobs_per_producer;
+
+    std::atomic<int> enqueued{0};
+    std::atomic<int> executed{0};
+    std::atomic<bool> producers_done{false};
+    std::latch start_gate(num_producers + num_consumers);
+
+    std::vector<std::thread> consumers;
+    consumers.reserve(num_consumers);
+    for (int c = 0; c < num_consumers; ++c) {
+        consumers.emplace_back([&]() {
+            start_gate.arrive_and_wait();
+            while (executed.load(std::memory_order_acquire) < total_jobs) {
+                auto res = concurrent_queue.dequeue();
+                if (res.is_ok()) {
+                    EXPECT_TRUE(res.value()->do_work().is_ok());
+                } else if (producers_done.load(std::memory_order_acquire) &&
+                           concurrent_queue.empty() &&
+                           executed.load(std::memory_order_acquire) >= total_jobs) {
+                    break;
+                } else {
+                    std::this_thread::yield();
+                }
+            }
+        });
+    }
+
+    std::vector<std::thread> producers;
+    producers.reserve(num_producers);
+    for (int p = 0; p < num_producers; ++p) {
+        producers.emplace_back([&]() {
+            start_gate.arrive_and_wait();
+            for (int i = 0; i < jobs_per_producer; ++i) {
+                while (true) {
+                    auto j = std::make_unique<callback_job>([&executed]() -> kcenon::common::VoidResult {
+                        executed.fetch_add(1, std::memory_order_acq_rel);
+                        return kcenon::common::ok();
+                    });
+                    if (concurrent_queue.enqueue(std::move(j)).is_ok()) {
+                        enqueued.fetch_add(1, std::memory_order_relaxed);
+                        break;
+                    }
+                    std::this_thread::yield();
+                }
+            }
+        });
+    }
+
+    for (auto& t : producers) {
+        t.join();
+    }
+    producers_done.store(true, std::memory_order_release);
+    for (auto& t : consumers) {
+        t.join();
+    }
+
+    EXPECT_EQ(enqueued.load(), total_jobs);
+    EXPECT_EQ(executed.load(), total_jobs);
+    EXPECT_EQ(concurrent_queue.current_mode(), adaptive_job_queue::mode::lock_free);
+    EXPECT_GE(concurrent_queue.get_stats().mode_switches, 1u);
+    EXPECT_TRUE(concurrent_queue.empty());
+}

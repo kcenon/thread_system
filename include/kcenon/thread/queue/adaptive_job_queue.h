@@ -316,10 +316,17 @@ public:
     };
 
 private:
+    static constexpr std::size_t kInFlightStripes = 32;
+    static constexpr uint64_t kAdaptSampleMask = 255;
+
+    struct alignas(64) padded_atomic_int {
+        std::atomic<int> value{0};
+    };
+
     // Policy and mode
     policy policy_;
-    std::atomic<mode> current_mode_;
-    std::atomic<bool> stopped_{false};
+    alignas(64) std::atomic<mode> current_mode_;
+    alignas(64) std::atomic<bool> stopped_{false};
 
     // Wrapped queues (existing classes, unchanged)
     std::shared_ptr<job_queue> mutex_queue_;
@@ -328,32 +335,41 @@ private:
     // Synchronization for mode switching
     mutable std::mutex migration_mutex_;
 
-    // Enqueues that have chosen a queue and not finished yet, per mode.
+    // Enqueues that have chosen a queue and not finished yet, per mode and
+    // per-thread stripe (cache-line padded to eliminate cross-thread contention).
     // enqueue() announces its queue here and then re-reads current_mode_;
-    // migrate_to_mode() switches current_mode_ and then waits for the old
-    // mode's count to reach zero. Both sides use seq_cst, so either the
+    // migrate_to_mode() switches current_mode_ and then waits for every stripe
+    // of the old mode to reach zero. Both sides use seq_cst, so either the
     // enqueue sees the new mode or the migration sees the enqueue. After the
     // migration has drained the old queue, no enqueue can still land in it.
-    std::array<std::atomic<int>, 2> in_flight_enqueues_{};
+    std::array<std::array<padded_atomic_int, kInFlightStripes>, 2> in_flight_enqueues_{};
 
     [[nodiscard]] static constexpr auto mode_index(mode m) noexcept -> std::size_t {
         return static_cast<std::size_t>(m);
     }
 
-    // Accuracy guard reference count
-    std::atomic<int> accuracy_guard_count_{0};
+    [[nodiscard]] static auto thread_stripe_index() noexcept -> std::size_t {
+        static std::atomic<std::size_t> next_stripe{0};
+        thread_local const std::size_t stripe =
+            next_stripe.fetch_add(1, std::memory_order_relaxed) & (kInFlightStripes - 1);
+        return stripe;
+    }
 
-    // Statistics tracking. The operation counters are atomic so that
-    // enqueue and dequeue take no lock for them; stats_mutex_ guards the
-    // mode switch figures in stats_ and mode_start_time_.
-    std::atomic<uint64_t> enqueue_count_{0};
-    std::atomic<uint64_t> dequeue_count_{0};
+    // Accuracy guard reference count
+    alignas(64) std::atomic<int> accuracy_guard_count_{0};
+
+    // Statistics tracking. The operation counters are atomic and cache-line
+    // padded so enqueue and dequeue do not contend on false sharing;
+    // stats_mutex_ guards the mode switch figures in stats_ and mode_start_time_.
+    alignas(64) std::atomic<uint64_t> enqueue_count_{0};
+    alignas(64) std::atomic<uint64_t> dequeue_count_{0};
     mutable std::mutex stats_mutex_;
     stats stats_;  ///< enqueue_count and dequeue_count are not kept here
     std::chrono::steady_clock::time_point mode_start_time_;
 
     // Private methods
     void migrate_to_mode(mode target);
+    void maybe_adapt_mode();
     void update_mode_time();
     auto determine_mode_for_balanced() const -> mode;
 };
