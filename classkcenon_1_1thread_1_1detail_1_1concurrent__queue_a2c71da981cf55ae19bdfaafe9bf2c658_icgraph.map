@@ -1,0 +1,5 @@
+<map id="kcenon::thread::detail::concurrent_queue::empty" name="kcenon::thread::detail::concurrent_queue::empty">
+<area shape="rect" id="Node000001" title="Checks if the queue appears empty." alt="" coords="235,14,430,58"/>
+<area shape="rect" id="Node000002" href="$classkcenon_1_1thread_1_1detail_1_1concurrent__queue.html#aed116425812637e8c9680ce6a6ebfba2" title="Dequeues a value with blocking wait." alt="" coords="5,5,187,67"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="217,36,187,39,187,34,222,36"/>
+</map>

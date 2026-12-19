@@ -1,0 +1,6 @@
+<map id="kcenon::thread::detail::lockfree_job_queue::enqueue" name="kcenon::thread::detail::lockfree_job_queue::enqueue">
+<area shape="rect" id="Node000001" title="Enqueues a job into the queue (thread&#45;safe)" alt="" coords="218,29,382,91"/>
+<area shape="poly" id="edge1_Node000001_Node000001" title=" " alt="" coords="332,15,321,11,300,8,282,10,270,15,264,21,262,31,258,27,259,19,267,10,280,5,300,3,322,5,337,15"/>
+<area shape="rect" id="Node000002" href="$classkcenon_1_1thread_1_1detail_1_1lockfree__job__queue.html#a6df782bf457c67f3f67d66fa902c3f2c" title="Schedule a job (delegates to enqueue)" alt="" coords="5,29,170,91"/>
+<area shape="poly" id="edge2_Node000001_Node000002" title=" " alt="" coords="200,60,170,63,170,58,205,60"/>
+</map>

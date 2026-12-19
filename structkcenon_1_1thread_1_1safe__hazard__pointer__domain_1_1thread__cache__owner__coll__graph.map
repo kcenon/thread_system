@@ -1,0 +1,43 @@
+<map id="kcenon::thread::safe_hazard_pointer_domain::thread_cache_owner" name="kcenon::thread::safe_hazard_pointer_domain::thread_cache_owner">
+<area shape="rect" id="Node000001" title="Hands the thread&#39;s state back to the domain when the thread exits." alt="" coords="802,1393,984,1499"/>
+<area shape="rect" id="Node000002" href="$structkcenon_1_1thread_1_1safe__hazard__pointer__domain_1_1thread__cache.html" title="State of one thread, reached through local_cache()" alt="" coords="808,1222,979,1328"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="895,1326,895,1378,891,1374,892,1330"/>
+<area shape="rect" id="Node000003" title=" " alt="" coords="550,1033,749,1157"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="733,1154,811,1212,806,1212,732,1159"/>
+<area shape="rect" id="Node000004" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__record.html" title="Thread&#45;local hazard pointer record with explicit memory ordering." alt="" coords="227,717,419,913"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="419,895,568,1022,563,1023,418,900"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="185,1042,332,1148"/>
+<area shape="poly" id="edge5_Node000005_Node000004" title=" " alt="" coords="264,910,258,938,251,981,252,1025,246,1024,246,981,252,936,262,915"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="280,1041,291,1009,309,932,311,927,296,1010,285,1043"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="188,143,310,215"/>
+<area shape="poly" id="edge6_Node000005_Node000006" title=" " alt="" coords="172,192,118,207,64,230,42,247,24,266,12,288,8,315,8,816,13,855,25,891,45,925,69,956,127,1010,187,1053,183,1055,124,1015,65,960,40,928,20,894,7,856,3,817,3,315,7,287,19,263,38,243,62,226,117,202,176,188"/>
+<area shape="rect" id="Node000008" title=" " alt="" coords="130,376,272,449"/>
+<area shape="poly" id="edge9_Node000008_Node000006" title=" " alt="" coords="213,230,211,240,203,275,199,312,200,377,195,376,193,311,197,274,206,238,214,225"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="234,280,387,352"/>
+<area shape="poly" id="edge12_Node000010_Node000006" title=" " alt="" coords="271,226,298,280,292,281,272,231"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="720,5,739,78"/>
+<area shape="poly" id="edge7_Node000006_Node000007" title=" " alt="" coords="719,48,328,158,325,154,722,43"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="587,280,698,352"/>
+<area shape="poly" id="edge14_Node000011_Node000007" title=" " alt="" coords="719,53,689,90,671,116,657,144,649,174,644,205,641,264,636,263,638,204,643,172,652,142,666,113,685,87,722,49"/>
+<area shape="rect" id="Node000015" title=" " alt="" coords="743,143,889,215"/>
+<area shape="poly" id="edge20_Node000015_Node000007" title=" " alt="" coords="739,55,787,129,782,129,739,60"/>
+<area shape="rect" id="Node000016" title=" " alt="" coords="925,501,1043,573"/>
+<area shape="poly" id="edge22_Node000016_Node000007" title=" " alt="" coords="738,43,771,53,816,72,863,101,885,120,903,141,929,183,949,227,964,274,975,322,986,411,988,485,983,483,981,412,969,323,959,276,944,229,924,185,899,144,881,124,860,106,814,77,769,58,740,48"/>
+<area shape="poly" id="edge8_Node000004_Node000008" title=" " alt="" coords="208,446,225,519,247,601,281,701,275,702,241,602,220,520,208,451"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="324,484,505,590"/>
+<area shape="poly" id="edge10_Node000004_Node000009" title=" " alt="" coords="398,588,363,702,358,700,396,593"/>
+<area shape="poly" id="edge11_Node000009_Node000010" title=" " alt="" coords="303,349,301,399,304,424,312,448,326,471,321,472,307,450,299,425,296,399,302,355"/>
+<area shape="poly" id="edge15_Node000003_Node000011" title=" " alt="" coords="645,365,651,1034,646,1033,641,368"/>
+<area shape="poly" id="edge13_Node000009_Node000011" title=" " alt="" coords="571,328,481,348,442,362,419,378,406,402,400,429,400,457,403,484,398,484,394,457,395,428,401,400,415,375,440,357,479,343,575,325"/>
+<area shape="rect" id="Node000012" title=" " alt="" coords="808,754,979,877"/>
+<area shape="poly" id="edge16_Node000002_Node000012" title=" " alt="" coords="895,875,896,1206,891,1204,891,879"/>
+<area shape="rect" id="Node000013" href="$structkcenon_1_1thread_1_1safe__hazard__pointer__domain_1_1retired__entry.html" title=" " alt="" coords="731,473,901,601"/>
+<area shape="poly" id="edge17_Node000012_Node000013" title=" " alt="" coords="835,598,844,625,875,738,870,737,839,626,834,604"/>
+<area shape="rect" id="Node000014" title=" " alt="" coords="733,280,899,352"/>
+<area shape="poly" id="edge18_Node000013_Node000014" title=" " alt="" coords="817,350,819,456,813,455,815,355"/>
+<area shape="poly" id="edge19_Node000014_Node000015" title=" " alt="" coords="817,227,819,281,813,280,815,232"/>
+<area shape="poly" id="edge21_Node000012_Node000016" title=" " alt="" coords="973,586,944,694,921,755,917,752,939,692,970,590"/>
+<area shape="rect" id="Node000017" title=" " alt="" coords="1071,937,1220,1009"/>
+<area shape="poly" id="edge24_Node000017_Node000016" title=" " alt="" coords="1056,562,1097,588,1115,605,1129,624,1148,664,1160,706,1167,750,1170,794,1166,875,1156,939,1151,936,1161,875,1165,794,1162,751,1155,708,1143,666,1124,627,1111,608,1094,592,1056,568"/>
+<area shape="poly" id="edge23_Node000002_Node000017" title=" " alt="" coords="1119,1008,949,1211,946,1207,1114,1010"/>
+</map>

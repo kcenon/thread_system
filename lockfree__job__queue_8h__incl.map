@@ -1,0 +1,104 @@
+<map id="include/kcenon/thread/lockfree/lockfree_job_queue.h" name="include/kcenon/thread/lockfree/lockfree_job_queue.h">
+<area shape="rect" id="Node000001" title="Lock&#45;free MPMC job queue using Michael&#45;Scott algorithm with hazard pointers." alt="" coords="1668,5,1834,67"/>
+<area shape="rect" id="Node000002" href="$job_8h.html" title="Base job class for schedulable work units in the thread system." alt="" coords="1144,208,1291,252"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="1665,51,1552,78,1488,96,1425,117,1339,158,1264,201,1262,196,1336,153,1423,113,1486,91,1550,73,1671,50"/>
+<area shape="rect" id="Node000012" title=" " alt="" coords="2106,494,2180,522"/>
+<area shape="poly" id="edge68_Node000001_Node000012" title=" " alt="" coords="1834,35,1945,45,2005,57,2063,75,2115,99,2157,132,2174,153,2186,175,2194,201,2196,229,2196,324,2192,368,2183,411,2157,482,2154,478,2178,409,2187,367,2191,324,2191,229,2188,202,2181,177,2169,155,2154,136,2112,104,2061,80,2004,62,1944,51,1834,40"/>
+<area shape="rect" id="Node000014" href="$include_2kcenon_2thread_2core_2error__handling_8h.html" title="Error codes and utilities for the thread system." alt="" coords="81,402,208,429"/>
+<area shape="poly" id="edge59_Node000001_Node000014" title=" " alt="" coords="1665,42,1457,60,1160,90,993,112,819,139,645,171,476,210,348,242,296,263,235,302,212,322,192,345,161,390,157,386,188,342,209,319,232,298,293,259,346,237,474,205,644,166,818,133,992,106,1160,85,1457,54,1671,41"/>
+<area shape="rect" id="Node000018" title=" " alt="" coords="1491,402,1558,429"/>
+<area shape="poly" id="edge66_Node000001_Node000018" title=" " alt="" coords="1737,66,1668,191,1575,346,1544,391,1541,387,1570,344,1664,188,1733,69"/>
+<area shape="rect" id="Node000020" title=" " alt="" coords="1669,402,1745,429"/>
+<area shape="poly" id="edge67_Node000001_Node000020" title=" " alt="" coords="1757,65,1762,120,1764,190,1761,268,1747,346,1726,391,1723,386,1742,344,1755,267,1759,190,1757,121,1753,70"/>
+<area shape="rect" id="Node000028" href="$safe__hazard__pointer_8h.html" title="Thread&#45;local hazard pointer with explicit memory ordering for safe reclamation." alt="" coords="1814,300,1982,345"/>
+<area shape="poly" id="edge49_Node000001_Node000028" title=" " alt="" coords="1770,65,1797,114,1883,287,1878,285,1793,116,1767,70"/>
+<area shape="rect" id="Node000032" href="$scheduler__interface_8h.html" title="Abstract scheduler interface for queuing and retrieving jobs." alt="" coords="1437,115,1620,160"/>
+<area shape="poly" id="edge60_Node000001_Node000032" title=" " alt="" coords="1686,67,1592,111,1590,106,1680,68"/>
+<area shape="rect" id="Node000033" href="$queue__capabilities__interface_8h.html" title="Mixin interface for queue capability introspection." alt="" coords="2231,115,2455,160"/>
+<area shape="poly" id="edge64_Node000001_Node000033" title=" " alt="" coords="1834,49,2218,115,2213,115,1834,54"/>
+<area shape="rect" id="Node000003" href="$include_2kcenon_2thread_2utils_2formatter_8h.html" title="Generic formatter for enum types using user&#45;provided converter functors." alt="" coords="686,393,832,438"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="1141,233,1048,241,940,252,844,272,807,286,782,302,770,318,763,337,758,379,754,376,758,336,766,316,778,298,805,281,842,267,939,247,1047,236,1147,233"/>
+<area shape="rect" id="Node000005" title=" " alt="" coords="619,494,678,522"/>
+<area shape="poly" id="edge37_Node000002_Node000005" title=" " alt="" coords="1142,237,1045,247,931,260,827,279,786,290,755,303,726,321,707,340,692,363,676,394,661,438,653,480,649,477,656,436,671,392,687,360,703,337,723,317,752,298,784,285,826,274,931,255,1044,242,1147,236"/>
+<area shape="rect" id="Node000006" title=" " alt="" coords="914,494,1010,522"/>
+<area shape="poly" id="edge40_Node000002_Node000006" title=" " alt="" coords="1175,252,1132,279,1085,311,1038,349,999,394,978,437,967,481,963,477,973,435,994,392,1034,346,1081,306,1129,274,1170,254"/>
+<area shape="rect" id="Node000008" href="$include_2kcenon_2thread_2utils_2convert__string_8h.html" title="String encoding conversion, Base64 encoding/decoding utilities." alt="" coords="1008,393,1155,438"/>
+<area shape="poly" id="edge7_Node000002_Node000008" title=" " alt="" coords="1204,251,1108,383,1105,378,1199,254"/>
+<area shape="rect" id="Node000009" title=" " alt="" coords="1142,494,1197,522"/>
+<area shape="poly" id="edge35_Node000002_Node000009" title=" " alt="" coords="1216,251,1177,481,1172,477,1212,254"/>
+<area shape="rect" id="Node000010" title=" " alt="" coords="1366,494,1429,522"/>
+<area shape="poly" id="edge38_Node000002_Node000010" title=" " alt="" coords="1229,251,1280,357,1321,436,1344,461,1370,485,1365,484,1340,465,1317,439,1275,359,1226,255"/>
+<area shape="rect" id="Node000011" title=" " alt="" coords="1221,494,1286,522"/>
+<area shape="poly" id="edge43_Node000002_Node000011" title=" " alt="" coords="1222,251,1252,480,1248,478,1219,255"/>
+<area shape="poly" id="edge39_Node000002_Node000012" title=" " alt="" coords="1291,230,1454,236,1658,247,1854,267,1934,281,1995,298,2036,315,2067,332,2094,356,2120,392,2131,413,2138,436,2144,480,2140,477,2133,437,2126,415,2115,394,2090,359,2064,336,2034,319,1993,303,1933,286,1853,272,1657,252,1453,241,1291,235"/>
+<area shape="poly" id="edge15_Node000002_Node000014" title=" " alt="" coords="1142,232,1011,237,835,247,637,267,537,283,440,303,192,398,190,393,438,298,536,278,636,262,834,241,1011,231,1147,231"/>
+<area shape="rect" id="Node000017" href="$include_2kcenon_2thread_2core_2cancellation__token_8h.html" title="Implementation of a cancellation token for cooperative cancellation." alt="" coords="1381,309,1537,336"/>
+<area shape="poly" id="edge20_Node000002_Node000017" title=" " alt="" coords="1276,250,1412,303,1407,303,1275,256"/>
+<area shape="poly" id="edge41_Node000002_Node000018" title=" " alt="" coords="1291,233,1364,241,1441,254,1508,272,1533,284,1550,299,1560,320,1560,344,1553,368,1542,390,1539,386,1548,366,1555,344,1555,322,1546,302,1530,289,1506,277,1440,259,1363,246,1291,239"/>
+<area shape="rect" id="Node000019" title=" " alt="" coords="1330,402,1417,429"/>
+<area shape="poly" id="edge44_Node000002_Node000019" title=" " alt="" coords="1255,250,1286,272,1314,299,1345,343,1365,388,1361,386,1340,345,1310,302,1283,276,1254,255"/>
+<area shape="poly" id="edge36_Node000002_Node000020" title=" " alt="" coords="1291,232,1354,239,1426,251,1501,270,1573,298,1607,318,1639,341,1688,391,1683,389,1635,345,1604,322,1571,303,1500,275,1425,256,1353,244,1291,238"/>
+<area shape="rect" id="Node000022" href="$retry__policy_8h.html" title="Retry policy with configurable strategies: fixed, linear, and exponential backoff." alt="" coords="452,309,560,336"/>
+<area shape="poly" id="edge27_Node000002_Node000022" title=" " alt="" coords="1142,236,893,258,736,277,580,303,562,307,561,302,578,298,736,272,893,253,1147,235"/>
+<area shape="rect" id="Node000023" title=" " alt="" coords="545,402,610,429"/>
+<area shape="poly" id="edge42_Node000002_Node000023" title=" " alt="" coords="1141,232,1016,237,865,247,791,256,725,268,670,283,631,302,613,320,600,342,584,388,580,384,595,340,609,317,628,298,668,278,724,262,791,250,865,242,1016,232,1147,231"/>
+<area shape="rect" id="Node000027" href="$include_2kcenon_2thread_2utils_2formatter__macros_8h.html" title="Provides macros for generating std::formatter specializations." alt="" coords="792,300,947,345"/>
+<area shape="poly" id="edge45_Node000002_Node000027" title=" " alt="" coords="1146,250,962,300,961,295,1141,251"/>
+<area shape="rect" id="Node000004" title=" " alt="" coords="824,494,889,522"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="783,436,834,484,828,483,781,440"/>
+<area shape="poly" id="edge4_Node000003_Node000005" title=" " alt="" coords="735,437,677,487,675,482,730,439"/>
+<area shape="poly" id="edge5_Node000003_Node000006" title=" " alt="" coords="808,436,921,488,916,487,807,441"/>
+<area shape="rect" id="Node000007" title=" " alt="" coords="708,494,799,522"/>
+<area shape="poly" id="edge6_Node000003_Node000007" title=" " alt="" coords="760,436,757,480,753,477,756,440"/>
+<area shape="poly" id="edge10_Node000008_Node000005" title=" " alt="" coords="1011,424,863,449,779,467,697,488,690,491,689,485,696,483,778,461,862,444,1005,425"/>
+<area shape="poly" id="edge14_Node000008_Node000006" title=" " alt="" coords="1056,437,992,487,990,482,1051,439"/>
+<area shape="poly" id="edge8_Node000008_Node000009" title=" " alt="" coords="1104,436,1149,484,1144,482,1101,440"/>
+<area shape="poly" id="edge9_Node000008_Node000010" title=" " alt="" coords="1156,435,1355,494,1349,493,1155,440"/>
+<area shape="poly" id="edge11_Node000008_Node000011" title=" " alt="" coords="1124,436,1218,487,1213,486,1122,441"/>
+<area shape="poly" id="edge12_Node000008_Node000012" title=" " alt="" coords="1155,421,1319,435,2093,502,2087,503,1319,440,1155,426"/>
+<area shape="rect" id="Node000013" title=" " alt="" coords="1034,494,1118,522"/>
+<area shape="poly" id="edge13_Node000008_Node000013" title=" " alt="" coords="1082,436,1080,480,1076,477,1078,440"/>
+<area shape="poly" id="edge16_Node000014_Node000005" title=" " alt="" coords="189,427,221,435,435,474,606,501,601,501,434,480,220,440,189,432"/>
+<area shape="poly" id="edge17_Node000014_Node000006" title=" " alt="" coords="186,427,221,435,323,449,411,456,561,456,633,455,711,457,798,466,901,483,917,489,911,489,900,488,798,471,711,463,633,460,561,461,411,461,323,455,220,440,186,432"/>
+<area shape="rect" id="Node000015" title=" " alt="" coords="5,494,113,522"/>
+<area shape="poly" id="edge18_Node000014_Node000015" title=" " alt="" coords="135,429,83,485,80,481,130,430"/>
+<area shape="rect" id="Node000016" title=" " alt="" coords="137,486,325,530"/>
+<area shape="poly" id="edge19_Node000014_Node000016" title=" " alt="" coords="158,427,203,474,197,475,156,432"/>
+<area shape="poly" id="edge26_Node000017_Node000010" title=" " alt="" coords="1458,335,1448,383,1431,439,1412,482,1409,478,1426,437,1443,381,1454,339"/>
+<area shape="poly" id="edge21_Node000017_Node000014" title=" " alt="" coords="1379,329,748,360,414,379,221,396,201,400,199,395,220,390,414,374,748,355,1383,326"/>
+<area shape="poly" id="edge22_Node000017_Node000018" title=" " alt="" coords="1470,334,1509,390,1504,388,1467,339"/>
+<area shape="poly" id="edge23_Node000017_Node000019" title=" " alt="" coords="1449,336,1397,393,1395,388,1444,338"/>
+<area shape="poly" id="edge24_Node000017_Node000020" title=" " alt="" coords="1500,334,1659,391,1666,396,1661,395,1657,395,1499,340"/>
+<area shape="rect" id="Node000021" title=" " alt="" coords="1582,402,1645,429"/>
+<area shape="poly" id="edge25_Node000017_Node000021" title=" " alt="" coords="1482,334,1580,394,1575,393,1481,339"/>
+<area shape="poly" id="edge34_Node000022_Node000005" title=" " alt="" coords="507,335,513,384,521,411,535,436,550,453,568,467,608,491,602,490,565,472,546,457,530,439,516,413,508,385,504,339"/>
+<area shape="poly" id="edge30_Node000022_Node000013" title=" " alt="" coords="560,328,692,350,769,368,845,390,901,412,955,437,1044,487,1039,486,953,442,899,417,843,396,768,373,691,356,560,333"/>
+<area shape="poly" id="edge32_Node000022_Node000019" title=" " alt="" coords="560,327,1316,406,1314,410,560,332"/>
+<area shape="poly" id="edge28_Node000022_Node000023" title=" " alt="" coords="517,334,561,390,555,389,515,339"/>
+<area shape="rect" id="Node000024" title=" " alt="" coords="315,402,384,429"/>
+<area shape="poly" id="edge29_Node000022_Node000024" title=" " alt="" coords="485,336,387,396,384,391,481,338"/>
+<area shape="rect" id="Node000025" title=" " alt="" coords="408,402,470,429"/>
+<area shape="poly" id="edge31_Node000022_Node000025" title=" " alt="" coords="498,335,459,391,456,387,494,338"/>
+<area shape="rect" id="Node000026" title=" " alt="" coords="232,402,291,429"/>
+<area shape="poly" id="edge33_Node000022_Node000026" title=" " alt="" coords="459,338,388,364,304,395,300,397,298,392,302,391,386,359,464,336"/>
+<area shape="poly" id="edge46_Node000027_Node000003" title=" " alt="" coords="846,344,798,385,796,381,841,346"/>
+<area shape="poly" id="edge48_Node000027_Node000004" title=" " alt="" coords="870,344,861,480,856,477,866,347"/>
+<area shape="poly" id="edge47_Node000027_Node000008" title=" " alt="" coords="921,343,1020,387,1014,386,920,348"/>
+<area shape="poly" id="edge58_Node000028_Node000010" title=" " alt="" coords="1888,344,1854,395,1831,420,1803,440,1774,453,1734,464,1636,483,1445,505,1444,500,1635,477,1733,459,1772,448,1800,435,1827,416,1850,392,1884,347"/>
+<area shape="poly" id="edge50_Node000028_Node000013" title=" " alt="" coords="1868,344,1804,395,1783,419,1774,430,1759,440,1701,458,1626,468,1540,473,1448,475,1269,476,1192,480,1132,488,1121,491,1120,486,1130,483,1192,475,1269,471,1448,470,1540,468,1625,463,1699,453,1757,435,1770,426,1779,416,1800,391,1863,346"/>
+<area shape="poly" id="edge52_Node000028_Node000018" title=" " alt="" coords="1816,336,1697,361,1570,396,1564,398,1563,393,1569,390,1696,356,1810,337"/>
+<area shape="poly" id="edge54_Node000028_Node000019" title=" " alt="" coords="1816,337,1479,396,1432,405,1432,399,1479,390,1810,337"/>
+<area shape="poly" id="edge55_Node000028_Node000020" title=" " alt="" coords="1855,345,1749,397,1747,392,1849,346"/>
+<area shape="poly" id="edge56_Node000028_Node000021" title=" " alt="" coords="1816,344,1737,368,1657,396,1652,397,1651,392,1655,390,1736,363,1811,345"/>
+<area shape="rect" id="Node000029" title=" " alt="" coords="1871,402,1927,429"/>
+<area shape="poly" id="edge51_Node000028_Node000029" title=" " alt="" coords="1900,343,1901,388,1897,384,1896,347"/>
+<area shape="rect" id="Node000030" title=" " alt="" coords="1950,402,2018,429"/>
+<area shape="poly" id="edge53_Node000028_Node000030" title=" " alt="" coords="1919,343,1964,391,1959,389,1917,348"/>
+<area shape="rect" id="Node000031" title=" " alt="" coords="2042,402,2105,429"/>
+<area shape="poly" id="edge57_Node000028_Node000031" title=" " alt="" coords="1940,343,2037,395,2032,394,1939,348"/>
+<area shape="poly" id="edge63_Node000032_Node000002" title=" " alt="" coords="1456,160,1306,206,1305,201,1451,161"/>
+<area shape="poly" id="edge62_Node000032_Node000014" title=" " alt="" coords="1434,138,1231,146,1098,154,951,168,795,188,636,217,477,254,324,303,280,322,239,346,173,394,170,389,236,342,278,318,322,298,475,249,634,211,795,183,951,162,1098,149,1231,140,1439,137"/>
+<area shape="poly" id="edge61_Node000032_Node000020" title=" " alt="" coords="1544,158,1693,390,1688,388,1541,163"/>
+<area shape="rect" id="Node000034" href="$queue__capabilities_8h.html" title="Runtime&#45;queryable queue capabilities descriptor." alt="" coords="2251,208,2435,252"/>
+<area shape="poly" id="edge65_Node000033_Node000034" title=" " alt="" coords="2345,158,2345,194,2341,191,2341,162"/>
+</map>

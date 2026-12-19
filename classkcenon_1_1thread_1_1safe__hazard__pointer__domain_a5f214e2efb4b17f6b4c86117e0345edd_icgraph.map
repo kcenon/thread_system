@@ -1,0 +1,5 @@
+<map id="kcenon::thread::safe_hazard_pointer_domain::acquire_unreserved" name="kcenon::thread::safe_hazard_pointer_domain::acquire_unreserved">
+<area shape="rect" id="Node000001" title="Acquire a record that no thread has reserved." alt="" coords="235,5,416,67"/>
+<area shape="rect" id="Node000002" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#ad0c5fca33178bf0b6a516df1e0c95b76" title="Acquire a hazard pointer record for current thread." alt="" coords="5,5,187,67"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="217,36,187,39,187,34,222,36"/>
+</map>

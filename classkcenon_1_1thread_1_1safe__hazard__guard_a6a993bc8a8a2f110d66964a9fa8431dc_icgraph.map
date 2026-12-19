@@ -1,0 +1,17 @@
+<map id="kcenon::thread::safe_hazard_guard::protect" name="kcenon::thread::safe_hazard_guard::protect">
+<area shape="rect" id="Node000001" title="Protect a pointer." alt="" coords="472,138,642,182"/>
+<area shape="rect" id="Node000002" href="$classkcenon_1_1thread_1_1detail_1_1lockfree__job__queue_1_1node__pool.html#af34f18c17830be42570032d8134da652" title="Acquire a node from the pool, or allocate a new one." alt="" coords="239,5,403,67"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="507,129,423,81,401,70,401,65,425,76,512,129"/>
+<area shape="rect" id="Node000003" href="$classkcenon_1_1thread_1_1detail_1_1lockfree__job__queue.html#afdd966b3ada4a6b20d091496e1d6c491" title="Dequeues a job from the queue (thread&#45;safe)" alt="" coords="239,91,403,152"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="454,144,404,138,403,132,459,143"/>
+<area shape="rect" id="Node000007" href="$classkcenon_1_1thread_1_1detail_1_1lockfree__job__queue.html#afb89103f76f6f283269656d2e8ea5987" title="Checks if the queue is empty." alt="" coords="218,176,424,221"/>
+<area shape="poly" id="edge6_Node000001_Node000007" title=" " alt="" coords="454,177,425,185,424,179,459,176"/>
+<area shape="rect" id="Node000008" href="$classkcenon_1_1thread_1_1detail_1_1lockfree__job__queue.html#a379e4fd9450646786b2e7912b6e27b7d" title="Enqueues a job with an explicit retry budget (thread&#45;safe)" alt="" coords="239,245,403,307"/>
+<area shape="poly" id="edge7_Node000001_Node000008" title=" " alt="" coords="507,190,425,236,401,247,399,242,423,231,502,191"/>
+<area shape="rect" id="Node000004" href="$classkcenon_1_1thread_1_1detail_1_1lockfree__job__queue.html#aa056f40166ae638be2650cca50c63609" title="Get next job (delegates to dequeue)" alt="" coords="5,5,170,67"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="222,87,171,69,170,64,226,85"/>
+<area shape="rect" id="Node000005" href="$classkcenon_1_1thread_1_1detail_1_1lockfree__job__queue.html#a294c4d8798a079d98c372df72a2ce89c" title="Tries to dequeue a job without blocking." alt="" coords="5,91,170,152"/>
+<area shape="poly" id="edge4_Node000003_Node000005" title=" " alt="" coords="221,123,171,124,169,119,225,120"/>
+<area shape="rect" id="Node000006" href="$classkcenon_1_1thread_1_1detail_1_1lockfree__job__queue.html#a0358cd30749f36d3f3e00570b20d46e0" title="Destructor." alt="" coords="5,176,170,238"/>
+<area shape="poly" id="edge5_Node000003_Node000006" title=" " alt="" coords="222,158,171,179,169,174,226,155"/>
+</map>

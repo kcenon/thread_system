@@ -1,0 +1,5 @@
+<map id="kcenon::thread::safe_hazard_guard::clear" name="kcenon::thread::safe_hazard_guard::clear">
+<area shape="rect" id="Node000001" title="Clear protection." alt="" coords="218,14,374,58"/>
+<area shape="rect" id="Node000002" href="$classkcenon_1_1thread_1_1detail_1_1lockfree__job__queue_1_1node__pool.html#af34f18c17830be42570032d8134da652" title="Acquire a node from the pool, or allocate a new one." alt="" coords="5,5,170,67"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="200,36,170,39,170,34,205,36"/>
+</map>

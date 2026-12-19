@@ -1,0 +1,7 @@
+<map id="kcenon::thread::safe_hazard_pointer_domain::domain_destroyed" name="kcenon::thread::safe_hazard_pointer_domain::domain_destroyed">
+<area shape="rect" id="Node000001" title="Set when the singleton is destroyed; trivially destructible." alt="" coords="282,53,463,115"/>
+<area shape="rect" id="Node000002" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#a199794d6d9d3cf0c2be68ecada82831d" title=" " alt="" coords="5,5,234,67"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="264,65,234,61,234,55,269,64"/>
+<area shape="rect" id="Node000003" href="$structkcenon_1_1thread_1_1safe__hazard__pointer__domain_1_1thread__cache__owner.html#a71e720d5022da670ea45608531fda309" title=" " alt="" coords="29,92,210,170"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="264,104,211,117,210,112,269,103"/>
+</map>

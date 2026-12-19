@@ -1,0 +1,14 @@
+<map id="kcenon::thread::safe_hazard_pointer_domain::acquire" name="kcenon::thread::safe_hazard_pointer_domain::acquire">
+<area shape="rect" id="Node000001" title="Acquire a hazard pointer record for current thread." alt="" coords="5,91,187,152"/>
+<area shape="rect" id="Node000002" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#a5f214e2efb4b17f6b4c86117e0345edd" title="Acquire a record that no thread has reserved." alt="" coords="235,5,416,67"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="179,88,229,71,224,74,182,93"/>
+<area shape="rect" id="Node000004" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#aa266b9753f5be13d037941ef4fa961dd" title="The calling thread&#39;s cache, or nullptr once it is destroyed." alt="" coords="235,176,416,238"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="181,150,229,170,224,171,180,155"/>
+<area shape="rect" id="Node000006" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#a3834e8a42b7e2b85c8089ba3364fff8d" title="Reserve a record for the calling thread." alt="" coords="235,91,416,152"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="186,119,222,121,217,122,188,124"/>
+<area shape="rect" id="Node000003" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#ae196ed0bdaebc339e7b76cac75f3c85d" title="Add a new record to the global list (lock&#45;free)" alt="" coords="464,48,645,110"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="416,50,452,59,446,60,416,56"/>
+<area shape="rect" id="Node000005" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#a994ac61d085e15e5bb89963d38921c7b" title=" " alt="" coords="464,176,645,238"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="416,204,451,207,446,207,416,209"/>
+<area shape="poly" id="edge6_Node000006_Node000003" title=" " alt="" coords="416,102,451,98,446,99,417,107"/>
+</map>

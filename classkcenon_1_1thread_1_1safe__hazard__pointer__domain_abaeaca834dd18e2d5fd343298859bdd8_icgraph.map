@@ -1,0 +1,21 @@
+<map id="kcenon::thread::safe_hazard_pointer_domain::adopt_orphans" name="kcenon::thread::safe_hazard_pointer_domain::adopt_orphans">
+<area shape="rect" id="Node000001" title="Move the objects left by exited threads into entries." alt="" coords="913,91,1094,152"/>
+<area shape="rect" id="Node000002" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#a4bb363bece30b2f4d7b560a26d918cb1" title="Reclaim the unprotected objects of one thread." alt="" coords="683,91,865,152"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="895,122,865,124,865,119,900,121"/>
+<area shape="rect" id="Node000003" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#a4757c51c9a4bd33934e5a928df10b902" title="Collect reclaimable objects." alt="" coords="454,27,635,88"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="666,92,636,85,636,80,671,92"/>
+<area shape="rect" id="Node000005" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#a3d4d4a0f8c336bb6243e175883147735" title="Retire a pointer for later reclamation." alt="" coords="454,133,635,195"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="666,142,636,150,635,145,671,141"/>
+<area shape="rect" id="Node000004" href="$classkcenon_1_1thread_1_1typed__safe__hazard__domain.html#abb8458562d1c6d84554d095f329d1ff1" title=" " alt="" coords="230,5,401,67"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="436,48,402,47,401,42,441,47"/>
+<area shape="rect" id="Node000006" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#a5dbea55217b9dbb8bf8dfe167e548ca7" title="Retire a pointer with a std::function deleter." alt="" coords="225,91,406,152"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="436,145,407,141,406,136,442,144"/>
+<area shape="rect" id="Node000007" href="$classkcenon_1_1thread_1_1detail_1_1lockfree__job__queue.html#aa9a793d873420afd653f02a860e5cab4" title="Retire a node through hazard pointers, recycling via pool on reclamation." alt="" coords="233,176,398,238"/>
+<area shape="poly" id="edge6_Node000005_Node000007" title=" " alt="" coords="436,185,399,194,397,189,441,183"/>
+<area shape="rect" id="Node000009" href="$namespacekcenon_1_1thread.html#abbef4c71250bf88a52b80313ec1db89d" title=" " alt="" coords="238,263,392,308"/>
+<area shape="poly" id="edge8_Node000005_Node000009" title=" " alt="" coords="487,203,407,252,378,265,377,260,405,247,482,205"/>
+<area shape="rect" id="Node000008" href="$classkcenon_1_1thread_1_1detail_1_1lockfree__job__queue.html#a0358cd30749f36d3f3e00570b20d46e0" title="Destructor." alt="" coords="9,173,173,235"/>
+<area shape="poly" id="edge7_Node000007_Node000008" title=" " alt="" coords="215,207,174,208,173,203,220,205"/>
+<area shape="rect" id="Node000010" href="$classkcenon_1_1thread_1_1typed__safe__hazard__domain.html#aa81f5a9cbeb6d72a8ed6e9cf78bd298e" title=" " alt="" coords="5,259,177,320"/>
+<area shape="poly" id="edge9_Node000009_Node000010" title=" " alt="" coords="220,287,177,291,177,285,225,287"/>
+</map>

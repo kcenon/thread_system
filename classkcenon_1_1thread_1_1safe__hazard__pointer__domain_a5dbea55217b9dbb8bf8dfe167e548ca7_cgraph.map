@@ -1,0 +1,15 @@
+<map id="kcenon::thread::safe_hazard_pointer_domain::retire" name="kcenon::thread::safe_hazard_pointer_domain::retire">
+<area shape="rect" id="Node000001" title="Retire a pointer with a std::function deleter." alt="" coords="5,91,187,152"/>
+<area shape="rect" id="Node000002" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#a3d4d4a0f8c336bb6243e175883147735" title="Retire a pointer for later reclamation." alt="" coords="235,91,416,152"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="186,119,222,121,217,122,188,124"/>
+<area shape="rect" id="Node000003" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#a4bb363bece30b2f4d7b560a26d918cb1" title="Reclaim the unprotected objects of one thread." alt="" coords="464,5,645,67"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="409,88,453,74,458,72,411,93"/>
+<area shape="rect" id="Node000005" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#aac108218a59c01a1c015b94dea2b87d2" title="Number of retired objects at which a thread collects." alt="" coords="464,91,645,152"/>
+<area shape="poly" id="edge4_Node000002_Node000005" title=" " alt="" coords="416,119,451,121,446,122,417,124"/>
+<area shape="rect" id="Node000006" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#aa266b9753f5be13d037941ef4fa961dd" title="The calling thread&#39;s cache, or nullptr once it is destroyed." alt="" coords="464,176,645,238"/>
+<area shape="poly" id="edge5_Node000002_Node000006" title=" " alt="" coords="410,150,459,170,453,170,409,155"/>
+<area shape="rect" id="Node000004" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#abaeaca834dd18e2d5fd343298859bdd8" title="Move the objects left by exited threads into entries." alt="" coords="693,5,875,67"/>
+<area shape="poly" id="edge3_Node000003_Node000004" title=" " alt="" coords="645,34,680,36,675,37,646,39"/>
+<area shape="rect" id="Node000007" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#a994ac61d085e15e5bb89963d38921c7b" title=" " alt="" coords="693,176,875,238"/>
+<area shape="poly" id="edge6_Node000006_Node000007" title=" " alt="" coords="646,204,681,207,675,207,646,209"/>
+</map>

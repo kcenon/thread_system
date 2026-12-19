@@ -1,0 +1,13 @@
+<map id="kcenon::thread::scheduler_interface" name="kcenon::thread::scheduler_interface">
+<area shape="rect" id="Node000001" title="Scheduler interface for queuing and retrieving jobs." alt="" coords="318,5,496,139"/>
+<area shape="rect" id="Node000002" href="$classkcenon_1_1thread_1_1adaptive__job__queue.html" title="Adaptive queue that switches between mutex and lock&#45;free modes." alt="" coords="5,187,184,874"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="302,112,248,145,222,165,200,189,187,206,182,204,195,186,219,161,245,140,305,108"/>
+<area shape="rect" id="Node000003" href="$classkcenon_1_1thread_1_1detail_1_1lockfree__job__queue.html" title="Lock&#45;free Multi&#45;Producer Multi&#45;Consumer (MPMC) job queue (Internal implementation)" alt="" coords="209,274,394,788"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="389,151,363,275,358,274,388,156"/>
+<area shape="rect" id="Node000004" href="$classkcenon_1_1thread_1_1job__queue.html" title="A thread&#45;safe job queue for managing and dispatching work items." alt="" coords="418,296,608,765"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="426,151,462,297,456,297,425,157"/>
+<area shape="rect" id="Node000006" href="$classkcenon_1_1thread_1_1policy__queue.html" title="Policy&#45;based queue template." alt="" coords="632,332,867,729"/>
+<area shape="poly" id="edge5_Node000001_Node000006" title=" " alt="" coords="509,108,570,141,598,162,622,186,648,219,670,255,705,333,700,333,665,258,643,222,618,189,594,166,567,145,510,113"/>
+<area shape="rect" id="Node000005" href="$classkcenon_1_1thread_1_1backpressure__job__queue.html" title="A job queue with comprehensive backpressure mechanisms." alt="" coords="409,922,618,1565"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="515,778,516,923,511,922,512,782"/>
+</map>

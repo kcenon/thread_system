@@ -1,0 +1,5 @@
+<map id="kcenon::thread::lockfree::work_stealing_deque::cleanup_old_arrays" name="kcenon::thread::lockfree::work_stealing_deque::cleanup_old_arrays">
+<area shape="rect" id="Node000001" title="Clear all old arrays (for memory cleanup)" alt="" coords="233,5,412,67"/>
+<area shape="rect" id="Node000002" href="$classkcenon_1_1thread_1_1lockfree_1_1work__stealing__deque.html#a8c9d9de70a12efa0a2c0e56833fd3ce2" title="Destructor &#45; reclaims current and retired arrays after users stop." alt="" coords="5,5,185,67"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="215,36,185,39,185,34,220,36"/>
+</map>

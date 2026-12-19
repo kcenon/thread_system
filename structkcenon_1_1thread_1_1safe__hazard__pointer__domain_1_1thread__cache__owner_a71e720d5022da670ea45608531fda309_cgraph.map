@@ -1,0 +1,11 @@
+<map id="kcenon::thread::safe_hazard_pointer_domain::thread_cache_owner::~thread_cache_owner" name="kcenon::thread::safe_hazard_pointer_domain::thread_cache_owner::~thread_cache_owner">
+<area shape="rect" id="Node000001" title=" " alt="" coords="5,125,187,204"/>
+<area shape="rect" id="Node000002" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#ac674b3e4808b8eea84c1ff88e32a8445" title="Take back the state of a thread that exits." alt="" coords="235,5,416,67"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="157,122,233,77,245,73,241,76,236,81,160,126"/>
+<area shape="rect" id="Node000003" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#a01a7ae8a48262073329de827f3f378d3" title="Set when the singleton is destroyed; trivially destructible." alt="" coords="235,91,416,152"/>
+<area shape="poly" id="edge2_Node000001_Node000003" title=" " alt="" coords="186,145,222,140,217,142,188,150"/>
+<area shape="rect" id="Node000004" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#a489ed9f947f27820791f237e1ed3576f" title="Get singleton instance." alt="" coords="235,176,416,238"/>
+<area shape="poly" id="edge3_Node000001_Node000004" title=" " alt="" coords="187,178,222,186,217,188,187,184"/>
+<area shape="rect" id="Node000005" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#a994ac61d085e15e5bb89963d38921c7b" title=" " alt="" coords="235,261,416,323"/>
+<area shape="poly" id="edge4_Node000001_Node000005" title=" " alt="" coords="159,201,236,247,246,254,240,254,233,252,158,207"/>
+</map>

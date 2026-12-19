@@ -1,0 +1,19 @@
+<map id="kcenon::thread::typed_safe_hazard_domain::retire" name="kcenon::thread::typed_safe_hazard_domain::retire">
+<area shape="rect" id="Node000001" title=" " alt="" coords="5,48,177,110"/>
+<area shape="rect" id="Node000002" href="$namespacekcenon_1_1thread.html#abbef4c71250bf88a52b80313ec1db89d" title=" " alt="" coords="225,56,379,101"/>
+<area shape="poly" id="edge1_Node000001_Node000002" title=" " alt="" coords="176,76,212,78,207,80,178,81"/>
+<area shape="rect" id="Node000003" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#a489ed9f947f27820791f237e1ed3576f" title="Get singleton instance." alt="" coords="427,5,608,67"/>
+<area shape="poly" id="edge2_Node000002_Node000003" title=" " alt="" coords="379,61,414,56,409,58,380,66"/>
+<area shape="rect" id="Node000004" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#a3d4d4a0f8c336bb6243e175883147735" title="Retire a pointer for later reclamation." alt="" coords="427,91,608,152"/>
+<area shape="poly" id="edge3_Node000002_Node000004" title=" " alt="" coords="379,91,414,100,409,101,380,97"/>
+<area shape="rect" id="Node000005" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#a4bb363bece30b2f4d7b560a26d918cb1" title="Reclaim the unprotected objects of one thread." alt="" coords="656,5,838,67"/>
+<area shape="poly" id="edge4_Node000004_Node000005" title=" " alt="" coords="601,88,646,74,651,72,603,93"/>
+<area shape="rect" id="Node000007" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#aac108218a59c01a1c015b94dea2b87d2" title="Number of retired objects at which a thread collects." alt="" coords="656,91,838,152"/>
+<area shape="poly" id="edge6_Node000004_Node000007" title=" " alt="" coords="608,119,644,121,638,122,609,124"/>
+<area shape="rect" id="Node000008" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#aa266b9753f5be13d037941ef4fa961dd" title="The calling thread&#39;s cache, or nullptr once it is destroyed." alt="" coords="656,176,838,238"/>
+<area shape="poly" id="edge7_Node000004_Node000008" title=" " alt="" coords="602,150,651,170,646,170,602,155"/>
+<area shape="rect" id="Node000006" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#abaeaca834dd18e2d5fd343298859bdd8" title="Move the objects left by exited threads into entries." alt="" coords="886,5,1067,67"/>
+<area shape="poly" id="edge5_Node000005_Node000006" title=" " alt="" coords="838,34,873,36,868,36,838,39"/>
+<area shape="rect" id="Node000009" href="$classkcenon_1_1thread_1_1safe__hazard__pointer__domain.html#a994ac61d085e15e5bb89963d38921c7b" title=" " alt="" coords="886,176,1067,238"/>
+<area shape="poly" id="edge8_Node000008_Node000009" title=" " alt="" coords="838,204,873,207,868,207,838,209"/>
+</map>
