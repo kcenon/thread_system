@@ -66,7 +66,7 @@ public:
     /**
      * @brief Construct mutex sync policy
      */
-    mutex_sync_policy() : notify_(true), stop_(false) {}
+    mutex_sync_policy() : notify_(true), stop_(false), waiters_(0) {}
 
     /**
      * @brief Destructor
@@ -89,10 +89,14 @@ public:
             return common::error_info{-105, "cannot enqueue null job", "thread_system"};
         }
 
-        std::lock_guard<std::mutex> lock(mutex_);
-        queue_.push_back(std::move(value));
+        bool should_notify = false;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            queue_.push_back(std::move(value));
+            should_notify = notify_.load(std::memory_order_relaxed) && (waiters_ > 0);
+        }
 
-        if (notify_.load(std::memory_order_relaxed)) {
+        if (should_notify) {
             condition_.notify_one();
         }
 
@@ -106,9 +110,17 @@ public:
     [[nodiscard]] auto dequeue() -> common::Result<std::unique_ptr<job>> {
         std::unique_lock<std::mutex> lock(mutex_);
 
-        condition_.wait(lock, [this] {
-            return !queue_.empty() || stop_.load(std::memory_order_relaxed);
-        });
+        if (queue_.empty() && !stop_.load(std::memory_order_relaxed)) {
+            struct waiter_guard {
+                std::size_t& count;
+                ~waiter_guard() { --count; }
+            };
+            ++waiters_;
+            waiter_guard guard{waiters_};
+            condition_.wait(lock, [this] {
+                return !queue_.empty() || stop_.load(std::memory_order_relaxed);
+            });
+        }
 
         if (queue_.empty()) {
             return common::error_info{-121, "queue is stopped or empty", "thread_system"};
@@ -165,7 +177,10 @@ public:
      * @brief Stop the queue
      */
     auto stop() -> void {
-        stop_.store(true, std::memory_order_release);
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            stop_.store(true, std::memory_order_release);
+        }
         condition_.notify_all();
     }
 
@@ -191,6 +206,7 @@ private:
     std::deque<std::unique_ptr<job>> queue_;
     std::atomic<bool> notify_;
     std::atomic<bool> stop_;
+    std::size_t waiters_;
 };
 
 /**

@@ -25,7 +25,7 @@ namespace kcenon::thread
 	 * - Sets thread_title_ to the provided title
 	 */
 	thread_base::thread_base(const std::string& thread_title)
-		: wake_interval_(std::nullopt)
+		: wake_interval_rep_(no_wake_interval_rep)
 		, lifecycle_()
 		, worker_thread_(nullptr)
 		, thread_title_(thread_title)
@@ -61,31 +61,32 @@ namespace kcenon::thread
 	auto thread_base::set_wake_interval(
 		const std::optional<std::chrono::milliseconds>& wake_interval) -> void
 	{
-		// Use dedicated mutex for wake_interval to prevent data races
-		std::scoped_lock<std::mutex> lock(wake_interval_mutex_);
-		wake_interval_ = wake_interval;
+		wake_interval_rep_.store(
+			wake_interval.has_value() ? wake_interval->count() : no_wake_interval_rep,
+			std::memory_order_release);
 	}
 
 	/**
 	 * @brief Gets the current wake interval setting.
-	 * 
+	 *
 	 * Implementation details:
-	 * - Uses the same mutex as set_wake_interval() for consistency
-	 * - Returns a copy of the current wake_interval_ value
+	 * - Uses an atomic load with acquire semantics (lock-free)
 	 * - std::nullopt indicates no periodic wake-ups are configured
-	 * 
+	 *
 	 * Thread Safety:
 	 * - Safe to call from any thread concurrently with set_wake_interval()
-	 * - The mutex ensures consistent reads even during concurrent modifications
-	 * 
+	 *
 	 * @return Current wake interval or std::nullopt if disabled
 	 */
-	auto thread_base::get_wake_interval() const 
+	auto thread_base::get_wake_interval() const
 		-> std::optional<std::chrono::milliseconds>
 	{
-		// Thread-safe read of wake_interval
-		std::scoped_lock<std::mutex> lock(wake_interval_mutex_);
-		return wake_interval_;
+		const auto rep = wake_interval_rep_.load(std::memory_order_acquire);
+		if (rep == no_wake_interval_rep)
+		{
+			return std::nullopt;
+		}
+		return std::chrono::milliseconds{rep};
 	}
 
 	/**

@@ -124,7 +124,7 @@ namespace kcenon::thread
 
 		for (std::size_t i = 0; i < worker_count; ++i)
 		{
-			auto worker = std::make_unique<thread_worker>(true, context_);
+			auto worker = std::make_unique<thread_worker>(false, context_);
 			worker->set_job_queue(pool->get_job_queue());
 			pool->enqueue(std::move(worker));
 		}

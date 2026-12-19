@@ -111,7 +111,9 @@ public:
         } else {
             tasks_failed_.fetch_add(1, std::memory_order_relaxed);
         }
-        total_busy_time_ns_.fetch_add(duration_ns, std::memory_order_relaxed);
+        if (duration_ns > 0) {
+            total_busy_time_ns_.fetch_add(duration_ns, std::memory_order_relaxed);
+        }
     }
 
     /**
@@ -251,29 +253,29 @@ protected:
     // =========================================================================
 
     /**
-     * @brief Counter for submitted tasks.
+     * @brief Counter for submitted tasks (cache-line aligned to avoid false sharing).
      */
-    std::atomic<std::uint64_t> tasks_submitted_{0};
+    alignas(64) std::atomic<std::uint64_t> tasks_submitted_{0};
 
     /**
-     * @brief Counter for successfully executed tasks.
+     * @brief Counter for successfully executed tasks (cache-line aligned).
      */
-    std::atomic<std::uint64_t> tasks_executed_{0};
+    alignas(64) std::atomic<std::uint64_t> tasks_executed_{0};
 
     /**
-     * @brief Counter for failed tasks.
+     * @brief Counter for failed tasks (cache-line aligned).
      */
-    std::atomic<std::uint64_t> tasks_failed_{0};
+    alignas(64) std::atomic<std::uint64_t> tasks_failed_{0};
 
     /**
-     * @brief Accumulated busy time in nanoseconds.
+     * @brief Accumulated busy time in nanoseconds (cache-line aligned).
      */
-    std::atomic<std::uint64_t> total_busy_time_ns_{0};
+    alignas(64) std::atomic<std::uint64_t> total_busy_time_ns_{0};
 
     /**
-     * @brief Accumulated idle time in nanoseconds.
+     * @brief Accumulated idle time in nanoseconds (cache-line aligned).
      */
-    std::atomic<std::uint64_t> total_idle_time_ns_{0};
+    alignas(64) std::atomic<std::uint64_t> total_idle_time_ns_{0};
 };
 
 } // namespace kcenon::thread::metrics

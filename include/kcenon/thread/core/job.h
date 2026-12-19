@@ -188,10 +188,23 @@ namespace kcenon::thread
 		job(const std::vector<uint8_t>& data, const std::string& name = "data_job");
 
 		/**
+		 * @brief Constructs a new @c job by moving raw byte data and a name.
+		 *
+		 * @param data A vector of bytes moved into the job as its payload.
+		 * @param name A descriptive name for the job (default is "data_job").
+		 */
+		job(std::vector<uint8_t>&& data, const std::string& name = "data_job");
+
+		/**
 		 * @brief Virtual destructor for the @c job class to allow proper cleanup in derived
 		 * classes.
 		 */
 		virtual ~job(void);
+
+		job(const job&) = delete;
+		auto operator=(const job&) -> job& = delete;
+		job(job&&) noexcept = default;
+		auto operator=(job&&) noexcept -> job& = default;
 
 		/**
 		 * @brief Retrieves the name of this job.
@@ -455,6 +468,16 @@ namespace kcenon::thread
 		 * @return true if with_cancellation() was called
 		 */
 		[[nodiscard]] auto has_explicit_cancellation() const -> bool;
+
+		/**
+		 * @brief Checks if this job has a non-empty cancellation token attached.
+		 *
+		 * @return true if an explicit cancellation token or non-empty token is set
+		 */
+		[[nodiscard]] auto has_cancellation_token() const noexcept -> bool
+		{
+			return has_explicit_cancellation() || !cancellation_token_.is_empty();
+		}
 
 		/**
 		 * @brief Checks if this job has any composed components.

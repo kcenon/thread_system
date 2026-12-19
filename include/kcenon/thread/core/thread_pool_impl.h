@@ -19,11 +19,15 @@
 #include <kcenon/thread/core/future_job.h>
 #include <kcenon/thread/utils/batch_operations.h>
 
-#include <future>
-#include <vector>
-#include <thread>
-#include <memory>
 #include <atomic>
+#include <condition_variable>
+#include <exception>
+#include <future>
+#include <memory>
+#include <mutex>
+#include <optional>
+#include <stdexcept>
+#include <vector>
 
 namespace kcenon::thread {
 
@@ -75,6 +79,89 @@ auto thread_pool::submit_wait_all(std::vector<F>&& callables, const submit_optio
     return detail::collect_all(futures);
 }
 
+namespace detail {
+
+template<typename R>
+struct wait_any_state {
+    std::mutex mutex;
+    std::condition_variable cv;
+    std::atomic<bool> completed{false};
+    std::atomic<std::size_t> remaining{0};
+    bool ready{false};
+    std::optional<R> value;
+    std::exception_ptr exception;
+
+    void complete_value(R&& result) {
+        if (!completed.exchange(true, std::memory_order_acq_rel)) {
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                value.emplace(std::move(result));
+                ready = true;
+            }
+            cv.notify_one();
+        }
+    }
+
+    void complete_exception(std::exception_ptr ex) {
+        if (!completed.exchange(true, std::memory_order_acq_rel)) {
+            {
+                std::lock_guard<std::mutex> lock(mutex);
+                exception = std::move(ex);
+                ready = true;
+            }
+            cv.notify_one();
+        }
+    }
+};
+
+template<typename F, typename R>
+class wait_any_job final : public job {
+public:
+    wait_any_job(F&& callable, std::shared_ptr<wait_any_state<R>> state, const std::string& name)
+        : job(name)
+        , callable_(std::move(callable))
+        , state_(std::move(state))
+    {}
+
+    ~wait_any_job() override {
+        if (!ran_ && state_) {
+            if (state_->remaining.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+                state_->complete_exception(std::make_exception_ptr(
+                    std::runtime_error("All tasks discarded before execution")));
+            }
+        }
+    }
+
+    [[nodiscard]] auto do_work() -> common::VoidResult override {
+        ran_ = true;
+        if (cancellation_token_.is_cancelled()) {
+            state_->complete_exception(std::make_exception_ptr(
+                std::runtime_error("Job cancelled before execution")));
+            return make_error_result(error_code::operation_canceled);
+        }
+
+        try {
+            R result = callable_();
+            state_->complete_value(std::move(result));
+        } catch (...) {
+            state_->complete_exception(std::current_exception());
+            return make_error_result(
+                error_code::job_execution_failed,
+                "Exception thrown during job execution"
+            );
+        }
+
+        return common::ok();
+    }
+
+private:
+    F callable_;
+    std::shared_ptr<wait_any_state<R>> state_;
+    bool ran_{false};
+};
+
+} // namespace detail
+
 template<typename F, typename R>
 auto thread_pool::submit_wait_any(std::vector<F>&& callables, const submit_options& opts)
     -> common::Result<R>
@@ -83,35 +170,40 @@ auto thread_pool::submit_wait_any(std::vector<F>&& callables, const submit_optio
         return make_error_result<R>(error_code::invalid_argument, "Empty callables vector");
     }
 
-    auto futures = submit<F, R>(std::move(callables), opts);
-    auto completed = std::make_shared<std::atomic<bool>>(false);
-    auto result_promise = std::make_shared<std::promise<R>>();
-    auto result_future = result_promise->get_future();
+    using state_t = detail::wait_any_state<R>;
+    using job_t = detail::wait_any_job<F, R>;
 
-    for (std::size_t i = 0; i < futures.size(); ++i) {
-        std::thread([completed, result_promise, fut = std::move(futures[i])]() mutable {
-            try {
-                R result = fut.get();
-                bool expected = false;
-                if (completed->compare_exchange_strong(expected, true)) {
-                    result_promise->set_value(std::move(result));
-                }
-            } catch (...) {
-                bool expected = false;
-                if (completed->compare_exchange_strong(expected, true)) {
-                    result_promise->set_exception(std::current_exception());
-                }
-            }
-        }).detach();
+    auto state = std::make_shared<state_t>();
+    state->remaining.store(callables.size(), std::memory_order_release);
+
+    const std::string job_name = opts.name.empty() ? "async_job" : opts.name;
+    std::vector<std::unique_ptr<job>> jobs;
+    jobs.reserve(callables.size());
+    for (auto& callable : callables) {
+        jobs.push_back(std::make_unique<job_t>(std::move(callable), state, job_name));
     }
 
-    try {
-        return common::Result<R>::ok(result_future.get());
-    } catch (const std::exception& e) {
-        return make_error_result<R>(error_code::job_execution_failed, e.what());
-    } catch (...) {
-        return make_error_result<R>(error_code::unknown_error, "Unknown exception in submit_wait_any");
+    auto enqueue_result = enqueue_batch(std::move(jobs));
+    if (enqueue_result.is_err()) {
+        return make_error_result<R>(error_code::job_execution_failed, enqueue_result.error().message);
     }
+
+    {
+        std::unique_lock<std::mutex> lock(state->mutex);
+        state->cv.wait(lock, [&state] { return state->ready; });
+    }
+
+    if (state->exception) {
+        try {
+            std::rethrow_exception(state->exception);
+        } catch (const std::exception& e) {
+            return make_error_result<R>(error_code::job_execution_failed, e.what());
+        } catch (...) {
+            return make_error_result<R>(error_code::unknown_error, "Unknown exception in submit_wait_any");
+        }
+    }
+
+    return common::Result<R>::ok(std::move(*state->value));
 }
 
 template<typename T>

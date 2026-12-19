@@ -115,12 +115,12 @@ public:
 
 private:
     /**
-     * @brief Counter for enqueued tasks.
+     * @brief Counter for enqueued tasks (cache-line aligned to avoid false sharing).
      *
      * This counter tracks tasks that were successfully added to the queue,
      * which may differ from submitted tasks if some are rejected.
      */
-    std::atomic<std::uint64_t> tasks_enqueued_{0};
+    alignas(64) std::atomic<std::uint64_t> tasks_enqueued_{0};
 };
 
 } // namespace kcenon::thread::metrics

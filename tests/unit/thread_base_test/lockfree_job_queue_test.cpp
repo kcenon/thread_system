@@ -4,10 +4,13 @@
 
 #include <gtest/gtest.h>
 #include <kcenon/thread/core/callback_job.h>
+#include <kcenon/thread/core/safe_hazard_pointer.h>
 #include <kcenon/thread/lockfree/lockfree_job_queue.h>
 
 #include <atomic>
 #include <chrono>
+#include <latch>
+#include <memory>
 #include <thread>
 #include <vector>
 
@@ -1071,4 +1074,114 @@ TEST_F(LockFreeJobQueueTest, RepeatedFailedEnqueuesKeepQueueUsable) {
     EXPECT_EQ(dequeued, accepted);
     EXPECT_EQ(runs.load(), accepted);
     EXPECT_TRUE(queue.empty());
+}
+
+// Regression test for Issue #809: cache-line alignment and ARM64/seq_cst safety
+// under 8-producer, 8-consumer high contention.
+TEST_F(LockFreeJobQueueTest, CacheLineAlignmentAndEightByEightContention) {
+    static_assert(alignof(lockfree_job_queue) >= 64,
+        "lockfree_job_queue must be at least 64-byte aligned");
+
+    lockfree_job_queue queue;
+    constexpr int num_producers = 8;
+    constexpr int num_consumers = 8;
+    constexpr int jobs_per_producer = 1000;
+    constexpr int total_jobs = num_producers * jobs_per_producer;
+
+    std::atomic<int> produced{0};
+    std::atomic<int> dequeued{0};
+    std::atomic<int> executed{0};
+    std::atomic<bool> producers_done{false};
+    std::latch start_gate(num_producers + num_consumers);
+
+    std::vector<std::thread> consumers;
+    consumers.reserve(num_consumers);
+    for (int c = 0; c < num_consumers; ++c) {
+        consumers.emplace_back([&]() {
+            start_gate.arrive_and_wait();
+            while (dequeued.load(std::memory_order_acquire) < total_jobs) {
+                auto res = queue.dequeue();
+                if (res.is_ok()) {
+                    dequeued.fetch_add(1, std::memory_order_acq_rel);
+                    EXPECT_TRUE(res.value()->do_work().is_ok());
+                } else if (producers_done.load(std::memory_order_acquire) && queue.empty() &&
+                           dequeued.load(std::memory_order_acquire) >= total_jobs) {
+                    break;
+                } else {
+                    std::this_thread::yield();
+                }
+            }
+        });
+    }
+
+    std::vector<std::thread> producers;
+    producers.reserve(num_producers);
+    for (int p = 0; p < num_producers; ++p) {
+        producers.emplace_back([&]() {
+            start_gate.arrive_and_wait();
+            for (int i = 0; i < jobs_per_producer; ++i) {
+                while (true) {
+                    auto j = std::make_unique<callback_job>([&executed]() -> kcenon::common::VoidResult {
+                        executed.fetch_add(1, std::memory_order_relaxed);
+                        return kcenon::common::ok();
+                    });
+                    if (queue.enqueue(std::move(j)).is_ok()) {
+                        produced.fetch_add(1, std::memory_order_relaxed);
+                        break;
+                    }
+                    std::this_thread::yield();
+                }
+            }
+        });
+    }
+
+    for (auto& t : producers) {
+        t.join();
+    }
+    producers_done.store(true, std::memory_order_release);
+    for (auto& t : consumers) {
+        t.join();
+    }
+
+    EXPECT_EQ(produced.load(), total_jobs);
+    EXPECT_EQ(dequeued.load(), total_jobs);
+    EXPECT_EQ(executed.load(), total_jobs);
+    EXPECT_TRUE(queue.empty());
+}
+
+// Regression test for Issue #809: retire_pinned keeps node_pool alive across
+// queue destruction until the retiring thread invokes hazard reclamation.
+TEST_F(LockFreeJobQueueTest, PinnedPoolSurvivesQueueDestructionUntilCollect) {
+    auto queue = std::make_unique<lockfree_job_queue>();
+    constexpr int count = 16;
+
+    for (int i = 0; i < count; ++i) {
+        ASSERT_TRUE(queue->enqueue(std::make_unique<callback_job>([]() {
+            return kcenon::common::ok();
+        })).is_ok());
+    }
+
+    std::latch dequeued_latch(1);
+    std::latch destroyed_latch(1);
+    std::atomic<int> got{0};
+
+    std::thread consumer([&]() {
+        while (true) {
+            auto res = queue->dequeue();
+            if (res.is_err()) {
+                break;
+            }
+            got.fetch_add(1, std::memory_order_relaxed);
+        }
+        dequeued_latch.count_down();
+        destroyed_latch.wait();
+        safe_hazard_pointer_domain::instance().collect();
+    });
+
+    dequeued_latch.wait();
+    queue.reset();
+    destroyed_latch.count_down();
+    consumer.join();
+
+    EXPECT_EQ(got.load(), count);
 }

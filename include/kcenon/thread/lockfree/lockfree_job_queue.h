@@ -351,25 +351,26 @@ private:
         }
 
     private:
-        std::atomic<node*> free_list_{nullptr};
+        alignas(64) std::atomic<node*> free_list_{nullptr};
     };
 
     /// Retire a node through hazard pointers, recycling via pool on reclamation
     void retire_node(node* n);
 
-    // Queue state: head and tail pointers
-    std::atomic<node*> head_;  // Dequeue end (with acquire/release)
-    std::atomic<node*> tail_;  // Enqueue end (with acquire/release)
+    // Queue state: head and tail pointers on separate cache lines to avoid
+    // false sharing between concurrent producers and consumers.
+    alignas(64) std::atomic<node*> head_;  // Dequeue end (seq_cst for HP)
+    alignas(64) std::atomic<node*> tail_;  // Enqueue end (seq_cst for HP)
 
     // Node pool for recycling retired nodes (shared_ptr for capture safety)
-    std::shared_ptr<node_pool> pool_;
+    alignas(64) std::shared_ptr<node_pool> pool_;
 
     // Hazard pointer domain for safe memory reclamation
     // Requires seq_cst on head_/tail_; see the ordering contract in safe_hazard_pointer.h
     using node_hp_domain = typed_safe_hazard_domain<node>;
 
     // Statistics (for monitoring, relaxed memory order)
-    mutable std::atomic<std::size_t> approximate_size_{0};
+    alignas(64) mutable std::atomic<std::size_t> approximate_size_{0};
 };
 
 }  // namespace detail

@@ -47,6 +47,11 @@ namespace kcenon::thread
 		 */
 		~typed_job_t(void) override;
 
+		typed_job_t(const typed_job_t&) = delete;
+		auto operator=(const typed_job_t&) -> typed_job_t& = delete;
+		typed_job_t(typed_job_t&&) noexcept = default;
+		auto operator=(typed_job_t&&) noexcept -> typed_job_t& = default;
+
 		/**
 		 * @brief Retrieves the priority level of this job.
 		 *

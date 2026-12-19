@@ -27,6 +27,7 @@
 
 #include <mutex>
 #include <deque>
+#include <vector>
 #include <tuple>
 #include <atomic>
 #include <optional>
@@ -210,6 +211,28 @@ namespace kcenon::thread
 		 */
 		[[nodiscard]] virtual auto dequeue_batch_limited(std::size_t max_count)
 			-> std::deque<std::unique_ptr<job>>;
+
+		/**
+		 * @brief Dequeues up to N jobs into a caller-supplied vector buffer without
+		 *        allocating when empty or when the buffer already has capacity.
+		 * @param out Destination vector (caller manages capacity; cleared before appending or appended to)
+		 * @param max_count Maximum number of jobs to extract
+		 * @return Number of jobs extracted into @p out
+		 */
+		auto dequeue_batch_into(std::vector<std::unique_ptr<job>>& out, std::size_t max_count)
+			-> std::size_t;
+
+		/**
+		 * @brief Attempts to claim a bounded active-spinner slot for this queue.
+		 * @param max_spinners Maximum concurrent spinners allowed for this queue.
+		 * @return @c true if a spinner slot was claimed, @c false otherwise.
+		 */
+		[[nodiscard]] auto try_acquire_spinner(std::size_t max_spinners = 1) noexcept -> bool;
+
+		/**
+		 * @brief Releases a previously claimed active-spinner slot.
+		 */
+		auto release_spinner() noexcept -> void;
 
 		/**
 		 * @brief Removes all jobs currently in the queue without processing them.
@@ -412,7 +435,23 @@ namespace kcenon::thread
 		 * Maintained in sync with queue_ by enqueue/dequeue operations.
 		 * Allows empty(), size(), and is_full() to operate without mutex.
 		 */
-		std::atomic<std::size_t> atomic_size_{0};
+		alignas(64) std::atomic<std::size_t> atomic_size_{0};
+
+		/**
+		 * @brief Number of consumer threads currently blocked in dequeue().
+		 *
+		 * Guarded by @c mutex_. Used to avoid condition_variable notifications
+		 * when no consumers are waiting.
+		 */
+		std::size_t waiters_{0};
+
+		/**
+		 * @brief Count of worker threads currently spinning on this queue before blocking.
+		 *
+		 * Used with Dekker seq_cst ordering against @c atomic_size_ so producers can
+		 * skip redundant futex wakeups while keeping zero-lost-wakeup guarantees.
+		 */
+		alignas(64) std::atomic<std::size_t> active_spinners_{0};
 	};
 }
 

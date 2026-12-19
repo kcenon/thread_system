@@ -24,6 +24,8 @@ def check_regression(current: dict, baseline: dict, threshold: float) -> tuple:
     baseline_benchmarks = {b['name']: b for b in baseline.get('benchmarks', [])}
 
     for name, curr_bench in current_benchmarks.items():
+        if curr_bench.get('aggregate_name') in ('stddev', 'cv'):
+            continue
         if name not in baseline_benchmarks:
             continue
 

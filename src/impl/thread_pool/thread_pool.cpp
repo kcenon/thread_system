@@ -745,7 +745,7 @@ auto thread_pool::check_worker_health(bool restart_failed) -> std::size_t {
         // Create new workers to replace failed ones
         for (std::size_t i = 0; i < failed_count; ++i) {
             // Create worker with default settings and context
-            auto worker = std::make_unique<thread_worker>(true, context_);
+            auto worker = std::make_unique<thread_worker>(false, context_);
 
             // Set job queue and diagnostics
             worker->set_job_queue(job_queue_);

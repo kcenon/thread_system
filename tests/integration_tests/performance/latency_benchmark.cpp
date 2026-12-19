@@ -27,6 +27,14 @@ TEST_F(LatencyBenchmark, JobSubmissionLatency) {
     auto result = pool_->start();
     ASSERT_TRUE(result.is_ok());
 
+    // Warm up worker threads and queue memory before timing submission latency
+    constexpr size_t warmup_count = 50;
+    for (size_t i = 0; i < warmup_count; ++i) {
+        SubmitCountingJob();
+    }
+    ASSERT_TRUE(WaitForJobCompletion(warmup_count, std::chrono::seconds(10)));
+    completed_jobs_.store(0);
+
     const size_t job_count = ScaleForCI(5'000);  // Reduced from 10k
     PerformanceMetrics metrics;
 
