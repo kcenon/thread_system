@@ -470,9 +470,11 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 				return true;
 			}
 
-			// Phase 1: Single bounded spinner per queue prevents CPU oversubscription
-			// on busy/small-core hosts while avoiding futex wakeup overhead on bursty streams.
-			constexpr std::size_t max_spinners = 1;
+			// Phase 1: Bounded spinner per queue prevents CPU oversubscription on
+			// multi-worker pools while keeping small (<=2-worker) pools spin-active on spare cores.
+			static const std::size_t hw_threads = std::thread::hardware_concurrency();
+			const std::size_t max_spinners =
+				(worker_count <= 2 && hw_threads > worker_count) ? worker_count : 1;
 			if (local_queue->try_acquire_spinner(max_spinners))
 			{
 				struct spinner_guard
