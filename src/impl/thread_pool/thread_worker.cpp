@@ -490,7 +490,7 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 					~spinner_guard() { release(); }
 				} guard{*local_queue};
 
-				constexpr int spin_count = 48;
+				constexpr int spin_count = 512;
 				for (int i = 0; i < spin_count; ++i)
 				{
 					if (local_queue->is_stopped())

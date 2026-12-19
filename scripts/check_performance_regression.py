@@ -98,8 +98,8 @@ def check_regression(current: dict, baseline: dict, threshold: float) -> tuple:
 
         base_bench = baseline_benchmarks[name]
 
-        curr_time = curr_bench.get('cpu_time', 0)
-        base_time = base_bench.get('cpu_time', 0)
+        curr_time = curr_bench.get('real_time', curr_bench.get('cpu_time', 0))
+        base_time = base_bench.get('real_time', base_bench.get('cpu_time', 0))
 
         if base_time == 0:
             continue

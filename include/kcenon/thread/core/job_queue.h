@@ -392,15 +392,11 @@ namespace kcenon::thread
 		auto enqueue_ignoring_limit(std::unique_ptr<job>&& value) -> common::VoidResult;
 
 		/**
-		 * @brief Notifies waiting consumers outside the queue mutex using Dekker ordering.
+		 * @brief Checks if waiting consumers should be notified while holding @c mutex_.
+		 * @param qsize Current queue size after mutation.
+		 * @return @c true if caller should invoke @c condition_.notify_one() after unlocking.
 		 */
-		auto notify_after_enqueue(bool has_waiters, std::size_t qsize) noexcept -> void;
-
-		/**
-		 * @brief Notifies proportional waiting consumers after batch enqueue outside the mutex.
-		 */
-		auto notify_batch_after_enqueue(std::size_t waiters_to_notify,
-		                                std::size_t total_qsize) noexcept -> void;
+		auto check_notify_locked(std::size_t qsize) noexcept -> bool;
 
 		/**
 		 * @brief If @c true, threads waiting for new jobs are notified when a new job
@@ -466,6 +462,14 @@ namespace kcenon::thread
 		 * when no consumers are waiting.
 		 */
 		std::size_t waiters_{0};
+
+		/**
+		 * @brief In-flight condition_variable notify_one() tokens not yet consumed.
+		 *
+		 * Guarded by @c mutex_. Limits concurrent wakeups to one active wakeup
+		 * chain when queued work remains, avoiding thundering-herd wakeups.
+		 */
+		std::size_t pending_wakeups_{0};
 
 		/**
 		 * @brief Count of worker threads currently spinning on this queue before blocking.

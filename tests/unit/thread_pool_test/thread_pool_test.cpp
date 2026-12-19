@@ -888,3 +888,51 @@ TEST(thread_pool_test, SmallBatchExecutesInParallelNotSerialized)
 
     EXPECT_TRUE(pool->stop().is_ok());
 }
+
+// Regression test for Issue #813: individual enqueue() bursts into a sleeping
+// pool must chain-wake additional workers without stalling.
+TEST(thread_pool_test, SingleEnqueueBurstWakesParallelWorkers)
+{
+    constexpr std::size_t kWorkers = 4;
+    auto pool = std::make_shared<thread_pool>("single_enqueue_chain_test");
+    std::vector<std::unique_ptr<thread_worker>> workers;
+    workers.reserve(kWorkers);
+    for (std::size_t i = 0; i < kWorkers; ++i)
+    {
+        workers.push_back(std::make_unique<thread_worker>());
+    }
+    ASSERT_TRUE(pool->enqueue_batch(std::move(workers)).is_ok());
+    ASSERT_TRUE(pool->start().is_ok());
+
+    for (int round = 0; round < 5; ++round)
+    {
+        // Let workers settle into idle sleep before firing a single-enqueue burst.
+        std::this_thread::sleep_for(std::chrono::milliseconds(5));
+
+        std::latch sync_point(static_cast<std::ptrdiff_t>(kWorkers));
+        std::atomic<std::size_t> finished{0};
+        std::mutex done_mutex;
+        std::condition_variable done_cv;
+
+        for (std::size_t i = 0; i < kWorkers; ++i)
+        {
+            ASSERT_TRUE(pool->enqueue(std::make_unique<callback_job>([&]() -> common::VoidResult {
+                sync_point.arrive_and_wait();
+                if (finished.fetch_add(1, std::memory_order_acq_rel) + 1 == kWorkers)
+                {
+                    std::lock_guard<std::mutex> lock(done_mutex);
+                    done_cv.notify_one();
+                }
+                return common::ok();
+            })).is_ok());
+        }
+
+        std::unique_lock<std::mutex> lock(done_mutex);
+        const bool all_done = done_cv.wait_for(
+            lock, std::chrono::seconds(2),
+            [&]() { return finished.load(std::memory_order_acquire) >= kWorkers; });
+        EXPECT_TRUE(all_done) << "Round " << round << " stalled waiting for chained worker wakeup";
+    }
+
+    EXPECT_TRUE(pool->stop().is_ok());
+}

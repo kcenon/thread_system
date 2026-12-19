@@ -99,6 +99,28 @@ class CheckPerformanceRegressionTests(unittest.TestCase):
         self.assertEqual([i['name'] for i in improvements], ['BM_EmptyJobSubmission/1'])
         self.assertAlmostEqual(improvements[0]['current'], 350.0)
 
+    def test_prefers_real_time_with_cpu_time_fallback(self):
+        baseline = {
+            'context': _make_context(),
+            'benchmarks': [
+                {'name': 'BM_ScalingEfficiency/4', 'real_time': 4000.0, 'cpu_time': 3900.0},
+                {'name': 'BM_CpuOnly', 'cpu_time': 200.0},
+            ],
+        }
+        current = {
+            'context': _make_context(),
+            'benchmarks': [
+                {'name': 'BM_ScalingEfficiency/4', 'real_time': 4800.0, 'cpu_time': 80.0},
+                {'name': 'BM_CpuOnly', 'cpu_time': 150.0},
+            ],
+        }
+
+        regressions, improvements = cpr.check_regression(current, baseline, threshold=5.0)
+        self.assertEqual([r['name'] for r in regressions], ['BM_ScalingEfficiency/4'])
+        self.assertAlmostEqual(regressions[0]['change_pct'], 20.0)
+        self.assertEqual([i['name'] for i in improvements], ['BM_CpuOnly'])
+        self.assertAlmostEqual(improvements[0]['change_pct'], -25.0)
+
     def test_heterogeneous_hardware_is_informational_by_default(self):
         baseline = {
             'context': _make_context(num_cpus=4, l1_size=32768, l3_size=33554432),

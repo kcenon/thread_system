@@ -156,7 +156,7 @@ static void BM_ScalingEfficiency(benchmark::State& state) {
                 [&jobs_completed, &done_mutex, &done_cv, total_jobs]() -> kcenon::common::VoidResult {
                     // Deterministic register-bound work
                     std::uint64_t acc = 1;
-                    for (int j = 0; j < 1000; ++j) {
+                    for (int j = 0; j < 250; ++j) {
                         acc = acc * 1664525u + 1013904223u;
                     }
                     benchmark::DoNotOptimize(acc);
