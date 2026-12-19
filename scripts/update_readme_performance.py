@@ -26,13 +26,18 @@ def extract_metrics(data: dict) -> dict:
         'date': datetime.utcnow().strftime('%Y-%m-%d')
     }
 
-    for bench in data.get('benchmarks', []):
-        name = bench.get('name', '')
+    benchmarks = data.get('benchmarks', [])
+    has_median = any(b.get('aggregate_name') == 'median' for b in benchmarks)
+    for bench in benchmarks:
+        agg = bench.get('aggregate_name')
+        if agg in ('stddev', 'cv') or (has_median and agg != 'median'):
+            continue
+        name = bench.get('run_name') or bench.get('name', '')
 
         if 'Throughput' in name:
-            metrics['throughput'] = bench.get('items_per_second', 0)
+            metrics['throughput'] = max(metrics['throughput'], bench.get('items_per_second', 0))
 
-        if 'TaskSubmission' in name:
+        if ('TaskSubmission' in name or 'EmptyJobSubmission' in name) and metrics['latency_p50'] == 0:
             cpu_time = bench.get('cpu_time', 0)  # nanoseconds
             metrics['latency_p50'] = cpu_time / 1000.0  # microseconds
 

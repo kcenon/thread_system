@@ -126,6 +126,12 @@ namespace kcenon::thread
 		void set_diagnostics_sample_rate(std::uint32_t rate);
 
 		/**
+		 * @brief Record the owning pool's worker count for adaptive batch sizing.
+		 * @param count Total number of workers sharing the queue.
+		 */
+		void set_pool_worker_count(std::size_t count) noexcept;
+
+		/**
 		 * @brief Set the worker policy for this worker.
 		 * @param policy The worker policy configuration.
 		 */
@@ -497,6 +503,11 @@ namespace kcenon::thread
 		 *        avoid per-poll std::deque heap allocations on libstdc++.
 		 */
 		std::vector<std::unique_ptr<job>> batch_buffer_;
+
+		/**
+		 * @brief Number of workers in the owning pool (for adaptive batch sizing).
+		 */
+		std::atomic<std::size_t> pool_worker_count_{1};
 
 		/**
 		 * @brief Try to get a job from local deque first, then global queue.

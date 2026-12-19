@@ -59,7 +59,7 @@ jobs:
 
         cmake -B build -G Ninja \
           -DCMAKE_BUILD_TYPE=Release \
-          -DCMAKE_CXX_FLAGS="-O3 -DNDEBUG -march=native" \
+          -DCMAKE_CXX_FLAGS="-O3 -DNDEBUG" \
           -DBUILD_WITH_COMMON_SYSTEM=$BUILD_WITH_COMMON \
           $PREFIX_ARG \
           -DBUILD_BENCHMARKS=ON \
@@ -93,6 +93,8 @@ jobs:
             --benchmark_filter="^(BM_ThreadPoolCreation|BM_EmptyJobSubmission|BM_JobThroughput/[0-9]+/(0|1|10)$|BM_BatchJobSubmission|BM_ScalingEfficiency/[124]$)" \
             --benchmark_format=json \
             --benchmark_out=benchmark-results/baseline.json \
+            --benchmark_repetitions=3 \
+            --benchmark_report_aggregates_only=true \
             --benchmark_min_time=0.1s || echo "gbench_thread_pool failed"
         else
           echo "gbench_thread_pool benchmark not found, skipping"
@@ -109,6 +111,8 @@ jobs:
           ./bin/queue_contention_benchmark \
             --benchmark_format=json \
             --benchmark_out=benchmark-results/queue_contention_benchmark.json \
+            --benchmark_repetitions=3 \
+            --benchmark_report_aggregates_only=true \
             --benchmark_min_time=0.1s || echo "queue_contention_benchmark failed"
         fi
 
@@ -169,7 +173,8 @@ jobs:
             regression = fs.readFileSync('regression-report.md', 'utf8');
           }
 
-          const body = `## 📊 Performance Benchmark Results\n\n${report}\n\n${regression}`;
+          const note = '> Note: Standalone telemetry below reflects single-runner hardware; same-runner 5-round interleaved A/B in **Performance Regression** is the authoritative regression gate.';
+          const body = `## 📊 Performance Benchmark Results\n\n${note}\n\n${report}\n\n${regression}`;
 
           github.rest.issues.createComment({
             issue_number: context.issue.number,
@@ -185,7 +190,7 @@ jobs:
         if [ -f "build/benchmark-results/baseline.json" ]; then
           python3 scripts/update_performance_badge.py \
             --input build/benchmark-results/baseline.json \
-            --output .github/badges/performance.json
+            --output gh-pages/performance-badge.json
         fi
 
     - name: Generate performance dashboard
@@ -206,19 +211,3 @@ jobs:
         publish_dir: ./gh-pages
         destination_dir: performance
         keep_files: true
-
-    - name: Store baseline for comparison
-      if: github.ref == 'refs/heads/main'
-      continue-on-error: true
-      run: |
-        if [ -f "build/benchmark-results/baseline.json" ]; then
-          cp build/benchmark-results/baseline.json baseline-reference.json
-          git config user.name "github-actions[bot]"
-          git config user.email "github-actions[bot]@users.noreply.github.com"
-          git add baseline-reference.json
-          if [ -f ".github/badges/performance.json" ]; then
-            git add .github/badges/performance.json
-          fi
-          git commit -m "chore: update performance baseline [skip ci]" || true
-          git push || true
-        fi

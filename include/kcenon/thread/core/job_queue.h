@@ -217,10 +217,21 @@ namespace kcenon::thread
 		 *        allocating when empty or when the buffer already has capacity.
 		 * @param out Destination vector (caller manages capacity; cleared before appending or appended to)
 		 * @param max_count Maximum number of jobs to extract
+		 * @param worker_count Active worker count used to scale batch size and avoid hoarding
 		 * @return Number of jobs extracted into @p out
 		 */
-		auto dequeue_batch_into(std::vector<std::unique_ptr<job>>& out, std::size_t max_count)
-			-> std::size_t;
+		auto dequeue_batch_into(std::vector<std::unique_ptr<job>>& out,
+		                        std::size_t max_count,
+		                        std::size_t worker_count = 1) -> std::size_t;
+
+		/**
+		 * @brief Fast relaxed check for whether pending jobs exist in the queue.
+		 * @return @c true if @c atomic_size_ is non-zero (best-effort spin hint).
+		 */
+		[[nodiscard]] auto has_pending_work_relaxed() const noexcept -> bool
+		{
+			return atomic_size_.load(std::memory_order_relaxed) != 0;
+		}
 
 		/**
 		 * @brief Attempts to claim a bounded active-spinner slot for this queue.
@@ -381,6 +392,13 @@ namespace kcenon::thread
 		auto enqueue_ignoring_limit(std::unique_ptr<job>&& value) -> common::VoidResult;
 
 		/**
+		 * @brief Checks if waiting consumers should be notified while holding @c mutex_.
+		 * @param qsize Current queue size after mutation.
+		 * @return @c true if caller should invoke @c condition_.notify_one() after unlocking.
+		 */
+		auto check_notify_locked(std::size_t qsize) noexcept -> bool;
+
+		/**
 		 * @brief If @c true, threads waiting for new jobs are notified when a new job
 		 *        is enqueued. If @c false, enqueuing does not automatically trigger
 		 *        a notification.
@@ -444,6 +462,14 @@ namespace kcenon::thread
 		 * when no consumers are waiting.
 		 */
 		std::size_t waiters_{0};
+
+		/**
+		 * @brief In-flight condition_variable notify_one() tokens not yet consumed.
+		 *
+		 * Guarded by @c mutex_. Limits concurrent wakeups to one active wakeup
+		 * chain when queued work remains, avoiding thundering-herd wakeups.
+		 */
+		std::size_t pending_wakeups_{0};
 
 		/**
 		 * @brief Count of worker threads currently spinning on this queue before blocking.

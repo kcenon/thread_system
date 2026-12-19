@@ -183,6 +183,11 @@ void thread_worker::set_diagnostics_sample_rate(std::uint32_t rate)
 	diagnostics_sample_rate_ = (rate > 0) ? rate : 1;
 }
 
+void thread_worker::set_pool_worker_count(std::size_t count) noexcept
+{
+	pool_worker_count_.store(count > 0 ? count : 1, std::memory_order_relaxed);
+}
+
 void thread_worker::set_policy(const worker_policy& policy)
 {
 	policy_ = policy;
@@ -416,6 +421,7 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 		}
 
 		constexpr std::size_t kBatchSize = 8;
+		const std::size_t worker_count = pool_worker_count_.load(std::memory_order_relaxed);
 		batch_buffer_.clear();
 		if (batch_buffer_.capacity() < kBatchSize)
 		{
@@ -441,7 +447,7 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 					}
 				}
 
-				if (local_queue->dequeue_batch_into(batch_buffer_, kBatchSize) > 0)
+				if (local_queue->dequeue_batch_into(batch_buffer_, kBatchSize, worker_count) > 0)
 				{
 					return true;
 				}
@@ -458,17 +464,17 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 				return false;
 			}
 
-			// Try non-blocking zero-alloc batch drain first
-			if (local_queue->dequeue_batch_into(batch_buffer_, kBatchSize) > 0)
+			// Try non-blocking zero-alloc adaptive batch drain first
+			if (local_queue->dequeue_batch_into(batch_buffer_, kBatchSize, worker_count) > 0)
 			{
 				return true;
 			}
 
-			// Phase 1: Bounded spinner pool (caps concurrent spinners per queue to avoid
-			// both futex_wake overhead on fast producer streams and vCPU oversubscription)
+			// Phase 1: Bounded spinner per queue prevents CPU oversubscription on
+			// multi-worker pools while keeping small (<=2-worker) pools spin-active on spare cores.
 			static const std::size_t hw_threads = std::thread::hardware_concurrency();
-			static const std::size_t max_spinners = std::min<std::size_t>(
-				3, std::max<std::size_t>(1, hw_threads > 1 ? hw_threads - 1 : 1));
+			const std::size_t max_spinners =
+				(worker_count <= 2 && hw_threads > worker_count) ? worker_count : 1;
 			if (local_queue->try_acquire_spinner(max_spinners))
 			{
 				struct spinner_guard
@@ -494,12 +500,12 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 						return false;
 					}
 
-					if (!local_queue->empty())
+					if (local_queue->has_pending_work_relaxed())
 					{
 						// Release spinner slot before dequeue_batch_into() so Dekker seq_cst
 						// ordering guarantees zero lost wakeups.
 						guard.release();
-						if (local_queue->dequeue_batch_into(batch_buffer_, kBatchSize) > 0)
+						if (local_queue->dequeue_batch_into(batch_buffer_, kBatchSize, worker_count) > 0)
 						{
 							return true;
 						}
@@ -531,6 +537,13 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 					#else
 						std::this_thread::yield();
 					#endif
+				}
+
+				// Dekker re-check after releasing the spinner slot before sleeping on CV
+				guard.release();
+				if (local_queue->dequeue_batch_into(batch_buffer_, kBatchSize, worker_count) > 0)
+				{
+					return true;
 				}
 			}
 
@@ -847,7 +860,7 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 				}
 			}
 
-			(void)local_queue->dequeue_batch_into(batch_buffer_, kBatchSize);
+			(void)local_queue->dequeue_batch_into(batch_buffer_, kBatchSize, worker_count);
 		}
 
 		if (last_error.has_value())

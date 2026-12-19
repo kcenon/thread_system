@@ -466,6 +466,7 @@ auto thread_pool::enqueue(std::unique_ptr<thread_worker>&& worker) -> common::Vo
     // Add worker to vector first, before starting
     // This ensures stop() will see and stop this worker if called concurrently
     workers_.emplace_back(std::move(worker));
+    sync_worker_counts_locked();
 
     // Only start the worker if pool is running
     // Since we hold workers_mutex_, stop() cannot proceed until we release it
@@ -474,6 +475,7 @@ auto thread_pool::enqueue(std::unique_ptr<thread_worker>&& worker) -> common::Vo
         if (start_result.is_err()) {
             // Remove the worker we just added since it failed to start
             workers_.pop_back();
+            sync_worker_counts_locked();
             return start_result.error();
         }
     }
@@ -522,11 +524,13 @@ auto thread_pool::enqueue_batch(std::vector<std::unique_ptr<thread_worker>>&& wo
                 // Rollback: remove all workers added in this batch
                 workers_.erase(workers_.begin() + static_cast<std::ptrdiff_t>(start_index),
                                workers_.end());
+                sync_worker_counts_locked();
                 return start_result.error();
             }
         }
     }
 
+    sync_worker_counts_locked();
     return common::ok();
 }
 
@@ -762,6 +766,7 @@ auto thread_pool::check_worker_health(bool restart_failed) -> std::size_t {
 
             workers_.push_back(std::move(worker));
         }
+        sync_worker_counts_locked();
     }
 
     return failed_count;
@@ -924,7 +929,20 @@ auto thread_pool::remove_workers_internal(std::size_t count, std::size_t min_wor
                               removed, count));
     }
 
+    if (removed > 0) {
+        sync_worker_counts_locked();
+    }
+
     return common::ok();
+}
+
+auto thread_pool::sync_worker_counts_locked() noexcept -> void {
+    const std::size_t count = workers_.size();
+    for (auto& worker : workers_) {
+        if (worker) {
+            worker->set_pool_worker_count(count);
+        }
+    }
 }
 
 }  // namespace kcenon::thread
