@@ -1,8 +1,8 @@
 ---
 doc_id: "THR-PERF-001"
 doc_title: "Thread System 성능 벤치마크"
-doc_version: "1.0.0"
-doc_date: "2026-04-04"
+doc_version: "2.0.0"
+doc_date: "2026-12-20"
 doc_status: "Released"
 project: "thread_system"
 category: "PERF"
@@ -12,24 +12,27 @@ category: "PERF"
 
 > **SSOT**: This document is the single source of truth for **Thread System 성능 벤치마크**.
 
-**버전**: 0.2.0
-**최종 업데이트**: 2025-11-15
+**버전**: 2.0.0
+**최종 업데이트**: 2026-12-20
 **언어**: [English](BENCHMARKS.md) | [한국어]
 
 ---
 
 ## 요약
 
-이 문서는 thread_system의 포괄적인 성능 벤치마크를 제공하며, 실제 측정값, 업계 비교, 최적화 인사이트를 포함합니다.
+이 문서는 thread_system의 P0–P3 최적화 로드맵(`#819`–`#822`) 전후 Ubuntu 24.04 CI 인터리브 A/B 측정치, 큐 경합 벤치마크 결과, 그리고 기존 Apple M1 참조 수치를 제공합니다.
 
-**플랫폼**: Apple M1 (8코어) @ 3.2GHz, 16GB RAM, macOS Sonoma
+**주요 CI 측정 환경**: GitHub-hosted `ubuntu-24.04` (4 vCPU, GCC 13, `-O3 -DNDEBUG`)
+**이전 참조 플랫폼**: Apple M1 (8코어) @ 3.2GHz, 16GB RAM, macOS Sonoma
 
-**주요 하이라이트**:
-- **최대 처리량**: 13.0M jobs/초 (이론적 최대치)
-- **프로덕션 처리량**: 1.16M jobs/초 (표준 풀, 10 워커)
-- **타입 풀**: 1.24M jobs/초 (우선순위 스케줄링으로 6.9% 빠름)
-- **Lock-free 큐**: 비차단 MPMC 진행 보장(`lock_free = true`); `queue_contention_benchmark` 기준 2.4–16.2M dequeue+enqueue pairs/s (1–16 스레드, Apple Silicon arm64)
-- **적응형 큐**: 유리한 경우 최대 7.7배 성능 향상
+**주요 하이라이트 (Ubuntu 24.04 CI P0–P3 적용 후)**:
+- **CI 스레드 풀 처리량**: **3.05M–4.90M jobs/초** (`#820`–`#822` `Performance Benchmark Report`, 최적화 전 `1.54M jobs/초` 대비 +98.31%~+218.51%)
+- **P50 제출 지연시간**: **0.27–0.35 μs** (`BM_EmptyJobSubmission/1` 5라운드 A/B 중앙값 `241–325 ns`; 1워커 풀 생성 `241–292 ns`, 누적 -61.2%)
+- **세그먼트 Lock-free MPMC 큐 (`detail::lockfree_job_queue`)**: **20.00M pairs/s** (1T), **11.20M–12.87M pairs/s** (`352.64–357.41 ns`, 4T–16T, Intel Xeon 6975P-C) — 고경합 구간에서 `job_queue` 대비 **약 2.9–3.1배**
+- **적응형 큐 (Lock-free 모드)**: **13.08M–14.29M pairs/s** (`295.62–314.45 ns`, 4T–16T, Intel Xeon 6975P-C) — 4T–16T 경합에서 뮤텍스 모드 대비 **약 3.5–4.5배**
+- **A/B 회귀 0건**: 모든 단계(`#819`–`#822`) 5라운드 Mann-Whitney U 게이트에서 **의도치 않은 회귀 0건**, `BM_EmptyJobSubmission/8` (`-86.5%`) 및 `BM_JobThroughput/8/0` (`-86.6%`) 누적 **약 7.4배** 가속
+
+> 기존 v0.2 참조 수치(10 워커 기준 1.16M jobs/s, 6 워커 타입 풀 1.24M jobs/s, Apple M1 측정값)는 아래 레거시 참조 표에 병기합니다.
 
 ---
 
@@ -50,20 +53,33 @@ category: "PERF"
 
 ## 핵심 성능 메트릭
 
+### 최신 CI 성능 (`ubuntu-24.04`, P0–P3 완료)
+
+| 단계 (PR) | 처리량 | 지연시간 (P50) | 주요 개선 사항 |
+|---|---:|---:|---|
+| 기준선 (`3e90a0b4`) | 1.54M jobs/s | 0.43 μs | 최적화 전 `origin/main` 기준 |
+| P0 (`#819`, `eb678729`) | 2.76M jobs/s (+79.30%) | 0.44 μs | 스핀 제한, 체인 웨이크업, 적응형 배치 추출; 8워커 처리량 A/B -83.4% |
+| P1 (`#820`, `2f173c93`) | 3.63M jobs/s (+136.28%) | 0.35 μs (-19.58%) | 캐시라인 메트릭, 지연 진단, 14건 A/B 개선 (`BM_ThreadPoolCreation/1` -62.2%) |
+| P2 (`#821`, `23f51aaa`) | 4.90M jobs/s (+218.51%) | 0.27 μs (-36.09%) | O(1) 에이징 추적 해제, `job_types` 고정 배열, 버스트 드레인, 이벤트 기반 대기 |
+| P3 (`#822`, `af019a74`) | 3.05M jobs/s (+98.31%) | 0.31 μs (-27.92%) | 256슬롯 세그먼트 MPMC 큐, 인라인 `submit()`, 추가 A/B 3건 개선 (-11.7%~-13.2%) |
+
+> 전체 5라운드 인터리브 A/B 표, p-값 및 CV 수치는 [BASELINE.md](performance/BASELINE.md)를 참조하세요.
+
 ### 참조 성능 메트릭
 
-Apple M1 (8코어) @ 3.2GHz, 16GB, macOS Sonoma에서 벤치마크됨.
+`ubuntu-24.04` CI(P0–P3 검증) 및 기존 Apple M1(v0.2) 참조 측정치입니다.
 
 | 메트릭 | 값 | 구성 | 비고 |
 |--------|-------|---------------|-------|
-| **최대 처리량** | 13.0M jobs/s | 1 워커, 빈 작업 | 이론적 최대치 |
-| **프로덕션 처리량** | 1.16M jobs/s | 10 워커, 실제 워크로드 | 프로덕션에서 검증됨 |
-| **타입 풀 처리량** | 1.24M jobs/s | 6 워커, 3 타입 | 6.9% 빠름 |
-| **작업 스케줄링 지연** | 77 ns | 표준 풀 | 안정적인 기준선 |
-| **적응형 큐 지연** | 96-580 ns | 가변 | 자동 최적화 |
-| **Lock-free 큐 처리량** | 2.4–16.2M pairs/s | MPMC 큐 (1–16 스레드) | 비차단 진행 보장(`queue_contention_benchmark`); 순수 처리량은 `job_queue`보다 낮음 |
+| **CI 풀 처리량** | 3.05M–4.90M jobs/s | `ubuntu-24.04` CI (`gbench_thread_pool`) | 기준선 `1.54M` 대비 +98.3%~+218.5% |
+| **레거시 프로덕션 처리량 (v0.2)** | 1.16M jobs/s | 10 워커, Apple M1 참조 워크로드 | 이전 v0.2 기준 수치 |
+| **타입 풀 처리량 (v0.2)** | 1.24M jobs/s | 6 워커, 3 타입 | 기본 풀 대비 6.9% 빠름 |
+| **CI P50 작업 제출 지연** | 0.27–0.35 μs | `BM_EmptyJobSubmission/1` (`ubuntu-24.04`) | 기준선 `0.43 μs` 대비 단축 |
+| **Lock-free MPMC 큐 (4T–16T)** | 11.20M–12.87M pairs/s | 256슬롯 세그먼트 큐 (`352.64–357.41 ns`) | `job_queue`(`3.81M–4.21M/s`) 대비 약 2.9–3.1배 |
+| **적응형 Lock-free 모드 (4T–16T)** | 13.08M–14.29M pairs/s | `adaptive_job_queue` (`295.62–314.45 ns`) | 경합 기반 자동 전환 |
+| **Lock-free 단일 스레드 지연** | 49.99 ns | 1 스레드 (`20.00M pairs/s`, Xeon 6975P-C) | 비차단 MPMC 진행 보장 |
 | **메모리 기준선** | <1 MB | 표준 풀 | 최소 오버헤드 |
-| **스케일링 효율** | 96% | 8 워커 | 우수한 스케일링 |
+| **스케일링 효율** | 96% | 8 워커 (Apple M1 참조) | 우수한 스케일링 |
 
 ---
 
@@ -88,10 +104,10 @@ Apple M1 (8코어) @ 3.2GHz, 16GB, macOS Sonoma에서 벤치마크됨.
 
 | 경합 수준 | 선택된 전략 | 특성 | 비고 |
 |-----------------|-------------------|---------|---------|
-| **낮음** (1-2 스레드) | 뮤텍스 | 블로킹 대기, 정확한 `size()` | `queue_contention_benchmark` 기준 최고 순수 처리량 |
-| **중간** (4 스레드) | 적응형 | 런타임 모드 평가 | 정확한 크기 보장과 비차단 모드 간 균형 |
-| **높음** (8+ 스레드) | Lock-free | 비차단 (`lock_free = true`) | 뮤텍스 블로킹 회피; 순수 처리량은 Apple Silicon arm64 기준 `job_queue`보다 낮음 (2.4–4.0M vs 9.1–10.3M pairs/s) |
-| **가변 부하** | 자동 전환 | 동적 | 자동 모드 전환 |
+| **낮음** (1 스레드) | 뮤텍스 | 블로킹 대기, 정확한 `size()` | 비경합 최고 속도 (`14.97 ns` / `66.78M pairs/s`, Xeon 6975P-C) |
+| **중간** (4 스레드) | Lock-free / 적응형 | 세그먼트 MPMC가 뮤텍스 추월 | `lockfree_queue` `11.20M/s` (`352.64 ns`) vs `job_queue` `3.81M/s` |
+| **높음** (8-16+ 스레드) | Lock-free | 비차단 (`lock_free = true`) | `job_queue` 대비 **2.9–3.1배** (`12.35M–12.87M/s` vs `4.15M–4.21M/s`) |
+| **가변 부하** | 자동 전환 | 동적 | `adaptive_job_queue` lock-free 모드 `13.08M–14.29M/s` (4T–16T) |
 
 ---
 
@@ -99,14 +115,14 @@ Apple M1 (8코어) @ 3.2GHz, 16GB, macOS Sonoma에서 벤치마크됨.
 
 ### 큐 구현 비교
 
-**`queue_contention_benchmark` 처리량 비교** (Apple Silicon arm64, Release, median of 5 repetitions):
+**`queue_contention_benchmark` 처리량 및 지연시간 (`Intel Xeon 6975P-C`, 4 vCPU, Release, `UseRealTime()`, P3 `#822`)**:
 
 | 큐 타입 | 1 스레드 | 4 스레드 | 8 스레드 | 16 스레드 | 비고 |
 |---------|---------|---------|---------|----------|-------|
-| **뮤텍스 큐 (`job_queue`)** | 40.5–41.0M/s | 12.7–13.7M/s | 9.7–10.3M/s | 9.1–10.2M/s | 최고 순수 처리량 |
-| **Lock-free 큐 (`detail::lockfree_job_queue`)** | 15.6–16.2M/s | 2.67–4.28M/s | 2.44–2.79M/s | 2.75–3.98M/s | 비차단 진행 보장 (`lock_free = true`) |
-| **적응형 큐 (mutex 모드)** | 31.2–31.6M/s | 10.6M/s | 5.6–6.5M/s | 6.2–6.7M/s | `policy::accuracy_first` |
-| **적응형 큐 (lock-free 모드)** | 14.7–15.1M/s | 2.88–2.91M/s | 2.25–2.36M/s | 3.34–3.43M/s | `policy::performance_first` |
+| **뮤텍스 큐 (`job_queue`)** | **14.97 ns** (`66.78M/s`) | 839.50 ns (`3.81M/s`) | 951.10 ns (`4.21M/s`) | 966.57 ns (`4.15M/s`) | 단일 스레드 최적, 정확한 `size()` |
+| **Lock-free 큐 (`detail::lockfree_job_queue`)** | 49.99 ns (`20.00M/s`) | **352.64 ns** (`11.20M/s`) | **354.97 ns** (`12.35M/s`) | **357.41 ns** (`12.87M/s`) | 4–16T `job_queue` 대비 **2.9–3.1배** |
+| **적응형 큐 (`accuracy_first`)** | 43.34 ns (`23.07M/s`) | 1097.58 ns (`2.98M/s`) | 1094.12 ns (`3.66M/s`) | 1011.69 ns (`4.05M/s`) | 정확도 우선 뮤텍스 모드 |
+| **적응형 큐 (`performance_first`)** | 92.85 ns (`10.77M/s`) | **295.62 ns** (`13.47M/s`) | **314.45 ns** (`13.08M/s`) | **313.35 ns** (`14.29M/s`) | 4–16T 뮤텍스 모드 대비 **3.5–4.5배** |
 
 ---
 
@@ -277,8 +293,9 @@ size_t workers = std::thread::hardware_concurrency() * 1.5;
 ### 핵심 결론
 
 1. **고성능 처리**
-   - 1.16M jobs/s 기준 처리량
-   - 서브 마이크로초 P50 지연시간
+   - `ubuntu-24.04` CI 기준 3.05M–4.90M jobs/s 처리량 (기존 `1.54M` 대비 최대 +218.5%)
+   - 0.27–0.35 μs P50 작업 제출 지연시간 및 8워커 누적 약 7.4배 가속
+   - 256슬롯 세그먼트 MPMC 큐 4–16T 기준 11.20M–12.87M pairs/s (`job_queue` 대비 2.9–3.1배)
    - 최소 메모리 사용량 (<3 MB)
 
 2. **적응형 최적화**
@@ -306,5 +323,5 @@ size_t workers = std::thread::hardware_concurrency() * 1.5;
 
 ---
 
-**최종 업데이트**: 2025-11-15
+**최종 업데이트**: 2026-12-20
 **관리자**: kcenon@naver.com

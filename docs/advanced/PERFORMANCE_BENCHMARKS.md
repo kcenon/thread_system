@@ -1,8 +1,8 @@
 ---
 doc_id: "THR-PERF-006a"
 doc_title: "Thread System Performance Benchmarks"
-doc_version: "1.0.0"
-doc_date: "2026-04-04"
+doc_version: "1.1.0"
+doc_date: "2026-12-20"
 doc_status: "Released"
 project: "thread_system"
 category: "PERF"
@@ -38,17 +38,20 @@ This guide covers performance benchmarks, scalability analysis, and comparison d
 
 The Thread System framework delivers exceptional performance across various workload patterns:
 
-### Key Performance Highlights (Current Architecture)
+### Key Performance Highlights (Current Post-P0–P3 Architecture)
 
-- **Peak Throughput**: Up to 13.0M jobs/second (1 worker, empty jobs - theoretical)
-- **Real-world Throughput**: 
+> Authoritative per-phase CI A/B evidence and `queue_contention_benchmark` methodology live in [`../performance/BASELINE.md`](../performance/BASELINE.md) and [`../BENCHMARKS.md`](../BENCHMARKS.md). The detailed Apple M1 tables below preserve historical v0.2 reference data.
+
+- **CI Pool Throughput (`ubuntu-24.04`)**: **3.05M–4.90M jobs/second** (+98.31% to +218.51% vs `1.54M jobs/s` pre-optimization baseline)
+- **Legacy Reference Throughput (Apple M1 v0.2)**:
   - Standard thread pool: 1.16M jobs/s (10 workers)
-  - Typed thread pool: 1.24M jobs/s (6 workers)
+  - Typed thread pool: 1.24M jobs/s (6 workers, now optimized with O(1) aging unregister and fixed queues)
   - Adaptive job queue: Automatically selects optimal strategy
-- **Low Latency**: 
-  - Standard pool: ~77 nanoseconds job scheduling latency
-  - Adaptive queues: 96-580ns based on contention level
-- **Scaling Efficiency**: 96% at 8 cores (theoretical), 55-56% real-world
+- **Low Latency**:
+  - CI P50 submission latency: **0.27–0.35 μs** (`BM_EmptyJobSubmission/1`: `241–325 ns` in A/B medians; historical Apple M1 ~77 ns reference)
+  - Adaptive queue (lock-free mode, Xeon 6975P-C 4T–16T): **295.62–314.45 ns** (`13.08M–14.29M pairs/s`)
+- **Segmented Lock-Free MPMC (`detail::lockfree_job_queue`)**: **20.00M pairs/s** (1T), **11.20M–12.87M pairs/s** (4T–16T, ~2.9–3.1x over `job_queue`)
+- **Scaling Efficiency**: Up to **~7.4x cumulative 8-worker A/B gain** (`-86.5%` / `-86.6%` on `BM_EmptyJobSubmission/8` & `BM_JobThroughput/8/0`)
 - **Memory Efficient**: <1MB baseline memory usage
 - **Cross-Platform**: Consistent performance across Windows, Linux, and macOS
 - **Streamlined Architecture**: 

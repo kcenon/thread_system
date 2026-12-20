@@ -1,8 +1,8 @@
 ---
 doc_id: "THR-FEAT-001"
 doc_title: "Thread System 기능 상세"
-doc_version: "1.0.0"
-doc_date: "2026-04-04"
+doc_version: "1.1.0"
+doc_date: "2026-12-20"
 doc_status: "Released"
 project: "thread_system"
 category: "FEAT"
@@ -12,8 +12,8 @@ category: "FEAT"
 
 > **SSOT**: This document is the single source of truth for **Thread System 기능 상세**.
 
-**버전**: 1.0.0
-**최종 업데이트**: 2026-02-08
+**버전**: 1.1.0
+**최종 업데이트**: 2026-12-20
 **언어**: [English](FEATURES.md) | [한국어]
 
 ---
@@ -305,10 +305,11 @@ public:
    - 성능 메트릭
 
 **성능**:
-- **처리량**: 1.16M jobs/초 (10 워커, 프로덕션 워크로드)
-- **지연시간**: 작업당 ~77 ns 스케줄링
+- **CI 풀 처리량**: **3.05M–4.90M jobs/초** (`ubuntu-24.04` CI, P0–P3 최적화 이후; 기존 v0.2 10워커 기준선: 1.16M jobs/초)
+- **지연시간 (P50)**: **0.27–0.35 μs** 제출 지연 (`BM_EmptyJobSubmission/1` A/B 중앙값 `241–325 ns`)
+- **세그먼트 락프리 MPMC (4T–16T)**: **11.20M–12.87M pairs/초** (`detail::lockfree_job_queue`, Xeon 6975P-C; [BENCHMARKS.kr.md](BENCHMARKS.kr.md) 참조)
 - **메모리**: <1 MB 기본 오버헤드
-- **확장성**: 8 워커까지 96% 효율
+- **확장성**: 8 워커까지 96% 효율 (Apple M1 참조)
 
 **사용 사례**:
 - 범용 동시 작업 실행

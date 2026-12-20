@@ -1,8 +1,8 @@
 ---
 doc_id: "THR-PERF-002"
 doc_title: "Thread System Performance Benchmarks"
-doc_version: "1.0.0"
-doc_date: "2026-04-04"
+doc_version: "2.0.0"
+doc_date: "2026-12-20"
 doc_status: "Released"
 project: "thread_system"
 category: "PERF"
@@ -12,24 +12,27 @@ category: "PERF"
 
 > **SSOT**: This document is the single source of truth for **Thread System Performance Benchmarks**.
 
-**Version**: 0.2.0.0
-**Last Updated**: 2025-11-15
+**Version**: 2.0.0
+**Last Updated**: 2026-12-20
 **Language**: [English] | [한국어](BENCHMARKS.kr.md)
 
 ---
 
 ## Executive Summary
 
-This document provides comprehensive performance benchmarks for the thread_system, including real-world measurements, industry comparisons, and optimization insights.
+This document provides comprehensive performance benchmarks for the thread_system, including Ubuntu 24.04 CI interleaved A/B measurements across the P0–P3 optimization roadmap (`#819`–`#822`), queue contention benchmarks, and historical Apple M1 reference measurements.
 
-**Platform**: Apple M1 (8-core) @ 3.2GHz, 16GB RAM, macOS Sonoma
+**Primary CI Environment**: GitHub-hosted `ubuntu-24.04` (4 vCPU, GCC 13, `-O3 -DNDEBUG`)
+**Legacy Reference Platform**: Apple M1 (8-core) @ 3.2GHz, 16GB RAM, macOS Sonoma
 
-**Key Highlights**:
-- **Peak Throughput**: 13.0M jobs/second (theoretical maximum)
-- **Production Throughput**: 1.16M jobs/second (standard pool, 10 workers)
-- **Typed Pool**: 1.24M jobs/second (6.9% faster with priority scheduling)
-- **Lock-free Queue**: Non-blocking MPMC progress (`lock_free = true`); 2.4–16.2M dequeue+enqueue pairs/s in `queue_contention_benchmark` (1–16 threads, Apple Silicon arm64)
-- **Adaptive Queue**: Up to 7.7x performance improvement when beneficial
+**Key Highlights (Ubuntu 24.04 CI Post-P0–P3)**:
+- **Thread Pool CI Throughput**: **3.05M–4.90M jobs/second** (`Performance Benchmark Report` across PRs `#820`–`#822`, +98.31% to +218.51% over pre-optimization `1.54M jobs/s` baseline)
+- **P50 Submission Latency**: **0.27–0.35 μs** (`BM_EmptyJobSubmission/1` `241–325 ns` in 5-round A/B medians; 1-worker pool creation `241–292 ns`, -61.2% cumulative)
+- **Segmented Lock-Free MPMC (`detail::lockfree_job_queue`)**: **20.00M pairs/s** (1T), **11.20M–12.87M pairs/s** (`352.64–357.41 ns`, 4T–16T on Intel Xeon 6975P-C) — **~2.9–3.1x faster** than mutex-backed `job_queue` under contention
+- **Adaptive Queue (Lock-Free Mode)**: **13.08M–14.29M pairs/s** (`295.62–314.45 ns`, 4T–16T on Intel Xeon 6975P-C) — **~3.5–4.5x** over mutex mode under 4T–16T contention
+- **Zero A/B Regressions**: 5-round interleaved Mann-Whitney U gating verified **0 unintended regressions** across every PR (`#819`–`#822`), with `BM_EmptyJobSubmission/8` (`-86.5%`) and `BM_JobThroughput/8/0` (`-86.6%`) reaching **~7.4x** cumulative speedup
+
+> Legacy v0.2 reference figures (`1.16M jobs/s` real-world 10-worker load, `1.24M jobs/s` 6-worker typed pool, Apple M1) are preserved in historical sections below for continuity.
 
 ---
 
@@ -52,28 +55,46 @@ This document provides comprehensive performance benchmarks for the thread_syste
 
 ### Latest CI Performance
 
-**Automated Benchmarks** (CI/CD Integration):
+**Automated Benchmarks (`ubuntu-24.04` CI, Post-P0–P3 Optimization Roadmap `#819`–`#822`)**:
 
-*Automated benchmarks will be displayed here after CI/CD integration is complete.*
+#### Standalone CI Pool Highlights
 
-> 📊 Performance metrics are automatically measured in our CI pipeline. See [BASELINE.md](performance/BASELINE.md) for detailed performance analysis and regression detection.
+| Phase (PR) | Throughput | Latency (P50) | Highlights |
+|---|---:|---:|---|
+| Baseline (`3e90a0b4`) | 1.54M jobs/s | 0.43 μs | Pre-optimization `origin/main` reference |
+| P0 (`#819`, `eb678729`) | 2.76M jobs/s (+79.30%) | 0.44 μs | Spinner bound, chained wakeup, adaptive batching; 8W throughput -83.4% in A/B |
+| P1 (`#820`, `2f173c93`) | 3.63M jobs/s (+136.28%) | 0.35 μs (-19.58%) | Cache-line metrics, lazy diagnostics, 14 A/B improvements (`BM_ThreadPoolCreation/1` -62.2%) |
+| P2 (`#821`, `23f51aaa`) | 4.90M jobs/s (+218.51%) | 0.27 μs (-36.09%) | O(1) aging unregister, `job_types` fixed queues, burst drain, event-driven stealing wait |
+| P3 (`#822`, `af019a74`) | 3.05M jobs/s (+98.31%) | 0.31 μs (-27.92%) | 256-slot segmented MPMC queue, inline `submit()`, 3 more A/B improvements (-11.7% to -13.2%) |
+
+#### `queue_contention_benchmark` (`Intel Xeon 6975P-C`, 4 vCPU, PR `#822`)
+
+| Queue Variant | 1 Thread | 4 Threads | 8 Threads | 16 Threads |
+|---|---:|---:|---:|---:|
+| `job_queue` (mutex) | 14.97 ns (66.78M/s) | 839.50 ns (3.81M/s) | 951.10 ns (4.21M/s) | 966.57 ns (4.15M/s) |
+| `detail::lockfree_job_queue` (segmented MPMC) | 49.99 ns (20.00M/s) | **352.64 ns (11.20M/s)** | **354.97 ns (12.35M/s)** | **357.41 ns (12.87M/s)** |
+| `adaptive_job_queue` (`accuracy_first` mutex) | 43.34 ns (23.07M/s) | 1097.58 ns (2.98M/s) | 1094.12 ns (3.66M/s) | 1011.69 ns (4.05M/s) |
+| `adaptive_job_queue` (`performance_first` lock-free) | 92.85 ns (10.77M/s) | **295.62 ns (13.47M/s)** | **314.45 ns (13.08M/s)** | **313.35 ns (14.29M/s)** |
+
+> Complete per-phase interleaved A/B tables, Mann-Whitney U p-values, and CV statistics are recorded in [BASELINE.md](performance/BASELINE.md).
 
 ---
 
 ### Reference Performance Metrics
 
-Benchmarked on Apple M1 (8-core) @ 3.2GHz, 16GB, macOS Sonoma.
+Benchmarked on `ubuntu-24.04` CI (P0–P3 verified) alongside historical Apple M1 (v0.2) reference rows.
 
 | Metric | Value | Configuration | Notes |
 |--------|-------|---------------|-------|
-| **Peak Throughput** | 13.0M jobs/s | 1 worker, empty jobs | Theoretical maximum |
-| **Production Throughput** | 1.16M jobs/s | 10 workers, real workload | Proven in production |
-| **Typed Pool Throughput** | 1.24M jobs/s | 6 workers, 3 types | 6.9% faster |
-| **Job Scheduling Latency** | 77 ns | Standard pool | Reliable baseline |
-| **Adaptive Queue Latency** | 96-580 ns | Variable | Auto-optimized |
-| **Lock-free Queue Throughput** | 2.4–16.2M pairs/s | MPMC queue (1–16 threads) | Non-blocking progress (`queue_contention_benchmark`); slower than `job_queue` in raw throughput |
+| **CI Pool Throughput** | 3.05M–4.90M jobs/s | `ubuntu-24.04` CI (`gbench_thread_pool`) | +98.3% to +218.5% over `1.54M` baseline |
+| **Legacy Production Throughput (v0.2)** | 1.16M jobs/s | 10 workers, Apple M1 reference workload | Historical v0.2 reference |
+| **Typed Pool Throughput (v0.2)** | 1.24M jobs/s | 6 workers, 3 types | 6.9% faster than basic v0.2 pool |
+| **CI P50 Submission Latency** | 0.27–0.35 μs | `BM_EmptyJobSubmission/1` (`ubuntu-24.04`) | Down from `0.43 μs` baseline |
+| **Lock-free MPMC Queue (4T–16T)** | 11.20M–12.87M pairs/s | 256-slot Segmented FAAArrayQueue (`352.64–357.41 ns`) | ~2.9–3.1x faster than `job_queue` (`3.81M–4.21M/s`) |
+| **Adaptive Lock-free Mode (4T–16T)** | 13.08M–14.29M pairs/s | `adaptive_job_queue` (`295.62–314.45 ns`) | Automatic contention switching |
+| **Lock-free Single-Thread Latency** | 49.99 ns | 1 thread (`20.00M pairs/s`, Xeon 6975P-C) | Non-blocking MPMC progress |
 | **Memory Baseline** | <1 MB | Standard pool | Minimal overhead |
-| **Scalability Efficiency** | 96% | 8 workers | Excellent scaling |
+| **Scalability Efficiency** | 96% | 8 workers (Apple M1 reference) | Excellent scaling |
 
 ---
 
@@ -98,10 +119,10 @@ Benchmarked on Apple M1 (8-core) @ 3.2GHz, 16GB, macOS Sonoma.
 
 | Contention Level | Strategy Selected | Characteristics | Notes |
 |-----------------|-------------------|-----------------|-------|
-| **Low** (1-2 threads) | Mutex | Blocking wait, exact `size()` | Highest raw throughput in `queue_contention_benchmark` |
-| **Medium** (4 threads) | Adaptive | Runtime mode evaluation | Balances exact-size and non-blocking modes |
-| **High** (8+ threads) | Lock-free | Non-blocking (`lock_free = true`) | Avoids mutex blocking; raw throughput remains lower than `job_queue` on Apple Silicon arm64 (2.4–4.0M vs 9.1–10.3M pairs/s) |
-| **Variable Load** | Auto-switching | Dynamic | Automatic mode switching |
+| **Low** (1 thread) | Mutex | Blocking wait, exact `size()` | Fastest uncontended (`14.97 ns` / `66.78M pairs/s`, Xeon 6975P-C) |
+| **Medium** (4 threads) | Lock-free / Adaptive | Segmented MPMC overtakes mutex | `lockfree_queue` reaches `11.20M/s` (`352.64 ns`) vs `job_queue` `3.81M/s` |
+| **High** (8-16+ threads) | Lock-free | Non-blocking (`lock_free = true`) | **2.9–3.1x faster** than `job_queue` (`12.35M–12.87M/s` vs `4.15M–4.21M/s`) |
+| **Variable Load** | Auto-switching | Dynamic | `adaptive_job_queue` lock-free mode reaches `13.08M–14.29M/s` (4T–16T) |
 
 **Key Insight**: Adaptive queues provide automatic optimization without configuration.
 
@@ -125,14 +146,14 @@ Recent thread safety improvements and their performance impact:
 
 ### Queue Implementation Comparison
 
-**Single Operation Performance**:
+**`queue_contention_benchmark` Throughput & Latency (`Intel Xeon 6975P-C`, 4 vCPU, Release, `UseRealTime()`)**:
 
-| Queue Type | Enqueue | Dequeue | Total | Threads | Notes |
-|-----------|---------|---------|-------|---------|-------|
-| **Mutex Queue** | 145 μs | 146 μs | 291 μs | 1 | Baseline |
-| **Lock-free Queue** | 35 μs | 36 μs | **71 μs** | 1 | 🚀 **4.1x faster** |
-| **Adaptive Queue (low)** | 145 μs | 146 μs | 291 μs | 1-2 | Uses mutex |
-| **Adaptive Queue (high)** | 35 μs | 36 μs | **71 μs** | 8+ | Switches to lock-free |
+| Queue Type | 1 Thread | 4 Threads | 8 Threads | 16 Threads | Notes |
+|-----------|---------|---------|---------|----------|-------|
+| **Mutex Queue (`job_queue`)** | **14.97 ns** (`66.78M/s`) | 839.50 ns (`3.81M/s`) | 951.10 ns (`4.21M/s`) | 966.57 ns (`4.15M/s`) | Best at 1 thread, exact `size()` |
+| **Lock-free Queue (`detail::lockfree_job_queue`)** | 49.99 ns (`20.00M/s`) | **352.64 ns** (`11.20M/s`) | **354.97 ns** (`12.35M/s`) | **357.41 ns** (`12.87M/s`) | **~2.9–3.1x** over `job_queue` at 4–16T |
+| **Adaptive Queue (`accuracy_first`)** | 43.34 ns (`23.07M/s`) | 1097.58 ns (`2.98M/s`) | 1094.12 ns (`3.66M/s`) | 1011.69 ns (`4.05M/s`) | Mutex mode with exact accuracy |
+| **Adaptive Queue (`performance_first`)** | 92.85 ns (`10.77M/s`) | **295.62 ns** (`13.47M/s`) | **314.45 ns** (`13.08M/s`) | **313.35 ns** (`14.29M/s`) | **~3.5–4.5x** over mutex mode at 4–16T |
 
 ---
 
@@ -165,10 +186,10 @@ Medium Contention (4 threads)
 ├─ Latency: 142 ns
 └─ Reason: Balanced approach
 
-High Contention (8+ threads)
-├─ Uses: Lock-free queue (when non-blocking progress is preferred)
-├─ Throughput: 2.4–4.0M pairs/s (`queue_contention_benchmark`, Apple Silicon arm64)
-└─ Reason: Non-blocking progress guarantee without mutex contention (note: `job_queue` still achieves 9.1–10.3M pairs/s in raw throughput)
+High Contention (4-16+ threads)
+├─ Uses: Segmented FAAArrayQueue (via adaptive lock-free mode)
+├─ Throughput: 11.20M–14.29M pairs/s (queue_contention_benchmark, Intel Xeon 6975P-C)
+└─ Reason: Non-blocking 256-slot segments with cache-line slot permutation deliver ~2.9–3.1x over job_queue under contention
 ```
 
 ---
@@ -580,16 +601,15 @@ worker->set_batch_processing(true, 32);  // Process 32 jobs at once
 ### CI/CD Integration
 
 **Automated Performance Regression Detection**:
-- Every commit triggers benchmark suite
-- Compares against baseline metrics (see [BASELINE.md](performance/BASELINE.md))
-- Alerts on >5% performance regression
-- Tracks historical trends
+- Every PR targeting `main` runs 5-round interleaved same-runner A/B benchmarking (`Performance Regression` workflow, Mann-Whitney U test)
+- Also tracks standalone metrics against [`baseline-reference.json`](../baseline-reference.json) and [BASELINE.md](performance/BASELINE.md)
+- Flags wall-clock degradation `>10%` (`p < 0.05`) and deterministic metric shifts `>2%`
 
-**Baseline Thresholds**:
-- Standard Pool: 1.16M jobs/s (±5%)
-- Typed Pool: 1.24M jobs/s (±5%)
+**Baseline Thresholds (Post-P0–P3 CI Reference)**:
+- Pool Throughput (`ubuntu-24.04` CI): 3.05M–4.90M jobs/s (vs `1.54M jobs/s` pre-optimization baseline)
+- P50 Submission Latency: 0.27–0.35 μs (vs `0.43 μs` baseline)
+- Lock-free Queue (4T–16T, Xeon 6975P-C): 11.20M–12.87M pairs/s (`352.6–357.4 ns`)
 - Memory: <3 MB (8 workers)
-- P50 Latency: <100 ns
 
 ---
 
@@ -610,28 +630,27 @@ worker->set_batch_processing(true, 32);  // Process 32 jobs at once
 ### Key Takeaways
 
 1. **Strong Performance**
-   - 1.16M jobs/s baseline throughput
-   - Sub-microsecond P50 latency
+   - 3.05M–4.90M jobs/s CI throughput (`ubuntu-24.04`, up from `1.54M jobs/s` baseline)
+   - 0.27–0.35 μs P50 submission latency and ~7.4x cumulative 8-worker speedup
    - Minimal memory footprint (<3 MB)
 
-2. **Adaptive Optimization**
-   - Automatic queue strategy selection
-   - Up to 7.7x performance improvement when beneficial
-   - Zero configuration required
+2. **High-Contention Lock-Free Throughput**
+   - 256-slot segmented MPMC queue delivers 11.20M–12.87M pairs/s at 4T–16T (~2.9–3.1x over `job_queue`)
+   - `adaptive_job_queue` reaches 13.08M–14.29M pairs/s in lock-free mode under contention
+   - Zero configuration required with automatic mode selection
 
 3. **Excellent Scaling**
-   - 96% efficiency at 8 workers
+   - 96% efficiency at 8 workers (Apple M1 reference)
    - Near-linear scaling up to hardware threads
    - Graceful degradation beyond
 
 4. **Industry-Competitive**
-   - Matches Intel TBB performance
-   - Outperforms spdlog in multi-threaded logging
-   - Superior to std::async by 4-5x
+   - Competitive with Intel TBB under parallel workloads
+   - Outperforms `std::async` significantly in pooled submission throughput
 
 5. **Flexible Architecture**
    - Multiple queue implementations for different scenarios
-   - Optional priority scheduling
+   - O(1) aging unregister and fixed `job_types` queues in `typed_thread_pool`
    - Modular design (logger/monitoring separate)
 
 ---
@@ -644,5 +663,5 @@ worker->set_batch_processing(true, 32);  // Process 32 jobs at once
 
 ---
 
-**Last Updated**: 2025-11-15
+**Last Updated**: 2026-12-20
 **Maintained by**: kcenon@naver.com
