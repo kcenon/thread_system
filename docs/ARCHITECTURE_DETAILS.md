@@ -1,7 +1,7 @@
 ---
-doc_id: "THR-ARCH-003b"
+doc_id: "THR-ARCH-012"
 doc_title: "Thread System - Architecture Details"
-doc_version: "1.1.0"
+doc_version: "2.0.0"
 doc_date: "2026-12-20"
 doc_status: "Released"
 project: "thread_system"
@@ -83,86 +83,11 @@ This diagram shows the interface hierarchy for queue implementations after Phase
 
 ## 5. Queue Implementation Strategy Comparison
 
-```
-┌──────────────────────────────────────────────────────────────────┐
-│                    QUEUE IMPLEMENTATIONS                         │
-├──────────────────────────────────────────────────────────────────┤
-│                                                                  │
-│  ┌────────────────────────────────────────────────────────────┐ │
-│  │ job_queue (Mutex-Based FIFO)                               │ │
-│  ├────────────────────────────────────────────────────────────┤ │
-│  │  ENQUEUE                    DEQUEUE                        │ │
-│  │  ┌─────────────────┐        ┌──────────────────┐          │ │
-│  │  │ lock_guard      │        │ lock_guard       │          │ │
-│  │  │ queue.push(job) │        │ if queue.empty   │          │ │
-│  │  │ notify_one()    │        │   wait(cond_var) │          │ │
-│  │  │ unlock          │        │ job = queue.pop()│          │ │
-│  │  └─────────────────┘        │ unlock           │          │ │
-│  │                             │ return job       │          │ │
-│  │  ✅ Simple, reliable        └──────────────────┘          │ │
-│  │  ✅ Baseline performance                                  │ │
-│  │  ⚠️  Contention under high load                           │ │
-│  │                                                            │ │
-│  └────────────────────────────────────────────────────────────┘ │
-│                                                                  │
-│  ┌────────────────────────────────────────────────────────────┐ │
-│  │ lockfree_job_queue (Segmented FAAArrayQueue + Hazard Ptrs) │ │
-│  ├────────────────────────────────────────────────────────────┤ │
-│  │  ALGORITHM: 256-slot Segmented FAAArrayQueue + Cache Perm. │ │
-│  │  MEMORY: Safe Hazard Pointers + 16-way sharded segment_pool│ │
-│  │                                                            │ │
-│  │  ENQUEUE (lock-free)      DEQUEUE (lock-free)            │ │
-│  │  ┌──────────────────┐     ┌──────────────────┐           │ │
-│  │  │ FAA enqueue_pos  │     │ protect head_seg │           │ │
-│  │  │ CAS empty->job*  │     │ FAA dequeue_pos  │           │ │
-│  │  │ link new seg if  │     │ load/XCHG kTaken │           │ │
-│  │  │  segment full    │     │ retire old seg   │           │ │
-│  │  └──────────────────┘     └──────────────────┘           │ │
-│  │  MEMORY RECLAMATION:                                     │ │
-│  │  • Dual-slot hazard guard + 32-way retired stripes       │ │
-│  │  • Cache-line aligned segment_pool shards (16x)          │ │
-│  │  • Safe reclamation via retire_pinned()                  │ │
-│  │                                                            │ │
-│  │  ✅ ~2.9–3.1x faster than mutex queue at 4T–16T contention │ │
-│  │     (11.20M–12.87M pairs/s, Xeon 6975P-C)                │ │
-│  │  ✅ Production-safe (no TLS bugs, signed size stripes)   │ │
-│  │  ✅ Minimal cache-line bouncing (bit-rotated slots)      │ │
-│  │                                                            │ │
-│  └────────────────────────────────────────────────────────────┘ │
-│                                                                  │
-│  ┌────────────────────────────────────────────────────────────┐ │
-│  │ adaptive_job_queue (Auto-Switching Strategy)               │ │
-│  ├────────────────────────────────────────────────────────────┤ │
-│  │                                                            │ │
-│  │  MONITOR:                 SELECT STRATEGY:               │ │
-│  │  • Contention ratio  ──┐                                  │ │
-│  │  • Operation latency  ├──▶ Low contention:                │ │
-│  │  • Operation count    │    Use Mutex (simpler)            │ │
-│  │                       │                                   │ │
-│  │                       └──▶ High contention:               │ │
-│  │                          Use Lock-Free (faster)           │ │
-│  │                                                            │ │
-│  │  ✅ Up to 7.7x improvement under contention               │ │
-│  │  ✅ Automatic optimization                                │ │
-│  │  ✅ Zero configuration                                    │ │
-│  │  ✅ Best of both worlds                                   │ │
-│  │                                                            │ │
-│  └────────────────────────────────────────────────────────────┘ │
-│                                                                  │
-│  ┌────────────────────────────────────────────────────────────┐ │
-│  │ bounded_job_queue (Ring Buffer with Size Limit)           │ │
-│  ├────────────────────────────────────────────────────────────┤ │
-│  │  • Fixed-size ring buffer                                 │ │
-│  │  • Memory-bounded (predictable)                           │ │
-│  │  • Wraparound on full                                     │ │
-│  │                                                            │ │
-│  │  ✅ Memory-predictable                                    │ │
-│  │  ⚠️  Bounded capacity (enqueue may fail)                  │ │
-│  │                                                            │ │
-│  └────────────────────────────────────────────────────────────┘ │
-│                                                                  │
-└──────────────────────────────────────────────────────────────────┘
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/diagrams/queue-strategies-mpmc-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="./assets/diagrams/queue-strategies-mpmc.svg">
+  <img src="./assets/diagrams/queue-strategies-mpmc.svg" alt="Queue implementation strategies and 256-slot segmented MPMC engine">
+</picture>
 
 ## 6. Type-Based Thread Pool Architecture
 
@@ -220,135 +145,19 @@ This diagram shows the interface hierarchy for queue implementations after Phase
 
 ## 7. Hazard Pointer Memory Reclamation Flow
 
-```
-┌──────────────────────────────────────────────────────────────────┐
-│        HAZARD POINTER MEMORY RECLAMATION MECHANISM               │
-├──────────────────────────────────────────────────────────────────┤
-│                                                                  │
-│  THREAD 1            THREAD 2            THREAD 3               │
-│  ┌───────────┐       ┌───────────┐      ┌───────────┐           │
-│  │Hazard List│       │Hazard List│      │Hazard List│           │
-│  │           │       │           │      │           │           │
-│  │ [ptr→node]│       │ [NULL]    │      │ [NULL]    │           │
-│  │ [NULL]    │       │ [NULL]    │      │ [NULL]    │           │
-│  │ [NULL]    │       │ [NULL]    │      │ [NULL]    │           │
-│  │ [NULL]    │       │ [NULL]    │      │ [NULL]    │           │
-│  │           │       │           │      │           │           │
-│  │ active=T  │       │ active=T  │      │ active=T  │           │
-│  └───────┬───┘       └────┬──────┘      └────┬──────┘           │
-│          │                │                  │                  │
-│          └────────────────┼──────────────────┘                  │
-│                           │                                     │
-│                 ┌─────────▼─────────┐                           │
-│                 │Global Hazard Ptr  │                           │
-│                 │  Registry         │                           │
-│                 │                   │                           │
-│                 │ Head ──▶ [T1] ──▶ │                           │
-│                 │         ↓         │                           │
-│                 │        [T2] ──▶   │                           │
-│                 │         ↓         │                           │
-│                 │        [T3]       │                           │
-│                 │         ↓         │                           │
-│                 │        NULL       │                           │
-│                 └────────┬──────────┘                           │
-│                          │                                      │
-│  ┌───────────────────────┴────────────────────────┐             │
-│  │ DELETION PROCESS                              │             │
-│  ├─────────────────────────────────────────────────┤             │
-│  │                                                │             │
-│  │  1. Mark node for retirement:                 │             │
-│  │     retire_list.push(node_ptr)                │             │
-│  │                                                │             │
-│  │  2. Scan all thread hazard lists:             │             │
-│  │     protected = scan_hazards()                │             │
-│  │     (Check: is node in any thread's list?)    │             │
-│  │                                                │             │
-│  │  3. Reclaim if safe:                          │             │
-│  │     for (auto node : retire_list) {           │             │
-│  │       if (node not in protected) {            │             │
-│  │         delete node;  // SAFE TO DELETE       │             │
-│  │       } else {                                 │             │
-│  │         defer_delete(node);  // Try later     │             │
-│  │       }                                        │             │
-│  │     }                                          │             │
-│  │                                                │             │
-│  │  4. Thread cleanup:                           │             │
-│  │     When thread exits:                        │             │
-│  │     mark_inactive()  // Sets active=false     │             │
-│  │     (TLS destructor no longer blocks delete)  │             │
-│  │                                                │             │
-│  └────────────────────────────────────────────────┘             │
-│                                                                  │
-│  KEY BENEFITS:                                                 │
-│  ✅ True ABA prevention                                        │
-│  ✅ No use-after-free                                          │
-│  ✅ No memory leaks                                            │
-│  ✅ Safe TLS destruction (no ordering dependency)              │
-│  ✅ Production-safe                                            │
-│                                                                  │
-└──────────────────────────────────────────────────────────────────┘
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/diagrams/hazard-pointer-reclamation-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="./assets/diagrams/hazard-pointer-reclamation.svg">
+  <img src="./assets/diagrams/hazard-pointer-reclamation.svg" alt="Safe hazard pointer memory reclamation flow">
+</picture>
 
 ## 8. Cancellation Token Hierarchy
 
-```
-┌──────────────────────────────────────────────────────────────────┐
-│            CANCELLATION TOKEN HIERARCHY & PROPAGATION            │
-├──────────────────────────────────────────────────────────────────┤
-│                                                                  │
-│  SCOPE 1: System-level Shutdown                                │
-│  ┌──────────────────────────┐                                   │
-│  │  system_shutdown_token   │                                   │
-│  │                          │                                   │
-│  │  is_cancelled() = false  │                                   │
-│  │  [callbacks = {}]        │                                   │
-│  └──────────┬───────────────┘                                   │
-│             │                                                   │
-│             │ (create_linked)                                   │
-│             │                                                   │
-│      ┌──────┴──────┬─────────────┬─────────────┐              │
-│      │             │             │             │              │
-│  ┌───▼────┐    ┌───▼────┐   ┌───▼────┐   ┌───▼────┐         │
-│  │Token 1 │    │Token 2 │   │Token 3 │   │Token 4 │         │
-│  │(DB Op) │    │(Network│   │(Compute)   │(Cache) │         │
-│  │        │    │ Op)    │   │       │    │        │         │
-│  │callback│    │callback│   │callback  │callback  │         │
-│  │cleanup │    │cleanup │   │cleanup │ │cleanup │         │
-│  │database│    │conns   │   │threads │ │entries │         │
-│  └────────┘    └────────┘   └────────┘ └────────┘         │
-│                                                               │
-│  PROPAGATION FLOW:                                           │
-│  ┌─────────────────────────────────────────────────────────┐ │
-│  │ User: system_shutdown_token.cancel()                   │ │
-│  │       │                                                  │ │
-│  │       └─▶ set atomic flag                               │ │
-│  │           │                                              │ │
-│  │           └─▶ notify() on all registered callbacks       │ │
-│  │               │                                          │ │
-│  │               ├─▶ Token 1: cleanup()                    │ │
-│  │               │   └─▶ close DB connections              │ │
-│  │               │                                          │ │
-│  │               ├─▶ Token 2: cleanup()                    │ │
-│  │               │   └─▶ close network sockets              │ │
-│  │               │                                          │ │
-│  │               ├─▶ Token 3: cleanup()                    │ │
-│  │               │   └─▶ terminate worker threads           │ │
-│  │               │                                          │ │
-│  │               └─▶ Token 4: cleanup()                    │ │
-│  │                   └─▶ flush cache entries                │ │
-│  │                                                           │ │
-│  │       All linked tokens observe is_cancelled() = true   │ │
-│  │                                                           │ │
-│  └─────────────────────────────────────────────────────────┘ │
-│                                                                  │
-│  WEAK POINTER SAFETY:                                          │
-│  • Token stores shared_ptr<token_state>                       │
-│  • Callbacks store weak_ptr<token_state>                      │
-│  ✅ Prevents circular reference cycles                        │
-│  ✅ Safe automatic cleanup                                    │
-│                                                                  │
-└──────────────────────────────────────────────────────────────────┘
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/diagrams/cancellation-hierarchy-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="./assets/diagrams/cancellation-hierarchy.svg">
+  <img src="./assets/diagrams/cancellation-hierarchy.svg" alt="Cooperative cancellation token hierarchy and weak_ptr propagation">
+</picture>
 
 ## 9. Error Handling Flow
 

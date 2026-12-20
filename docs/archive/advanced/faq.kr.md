@@ -3,10 +3,12 @@ doc_id: "THR-GUID-015"
 doc_title: "자주 묻는 질문 (FAQ)"
 doc_version: "1.0.0"
 doc_date: "2026-04-04"
-doc_status: "Released"
+doc_status: "Deprecated"
 project: "thread_system"
 category: "GUID"
 ---
+
+> **Deprecated / Archived**: Superseded by [docs/guides/FAQ.md](../../guides/FAQ.md).
 
 # 자주 묻는 질문 (FAQ)
 

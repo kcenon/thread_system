@@ -1,3 +1,13 @@
+---
+doc_id: "THR-INTR-002"
+doc_title: "Ecosystem Integration"
+doc_version: "2.0.0"
+doc_date: "2026-12-20"
+doc_status: "Released"
+project: "thread_system"
+category: "INTR"
+---
+
 # Ecosystem Integration
 
 ## Position in kcenon Ecosystem
@@ -5,6 +15,12 @@
 - **Tier:** 1 (Core Concurrency)
 - **Lifecycle Status:** `active`
 - **Role:** High-performance C++20 thread pools, DAG task scheduling, adaptive and lock-free queues, and cooperative cancellation.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/diagrams/ecosystem-self-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="./assets/diagrams/ecosystem-self.svg">
+  <img src="./assets/diagrams/ecosystem-self.svg" alt="kcenon 14-repository ecosystem topology highlighting thread_system">
+</picture>
 
 ## Dependencies
 

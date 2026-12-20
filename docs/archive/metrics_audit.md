@@ -3,10 +3,12 @@ doc_id: "THR-GUID-026"
 doc_title: "Metrics System Audit"
 doc_version: "1.0.0"
 doc_date: "2026-04-04"
-doc_status: "Released"
+doc_status: "Deprecated"
 project: "thread_system"
 category: "GUID"
 ---
+
+> **Deprecated / Archived**: Historical metrics system audit superseded by [METRICS_GUIDE.md](../METRICS_GUIDE.md) and [DIAGNOSTICS_GUIDE.md](../DIAGNOSTICS_GUIDE.md).
 
 # Metrics System Audit
 

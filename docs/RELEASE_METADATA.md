@@ -1,3 +1,13 @@
+---
+doc_id: "THR-PROJ-016"
+doc_title: "Release Metadata"
+doc_version: "1.0.0"
+doc_date: "2026-12-20"
+doc_status: "Released"
+project: "thread_system"
+category: "PROJ"
+---
+
 # Release metadata
 
 The latest stable release is [v1.0.0](https://github.com/kcenon/thread_system/releases/tag/v1.0.0).

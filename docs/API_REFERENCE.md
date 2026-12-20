@@ -1,8 +1,8 @@
 ---
 doc_id: "THR-API-002"
 doc_title: "thread_system API Reference"
-doc_version: "1.0.0"
-doc_date: "2026-04-04"
+doc_version: "2.0.0"
+doc_date: "2026-12-20"
 doc_status: "Released"
 project: "thread_system"
 category: "API"
@@ -13,8 +13,8 @@ category: "API"
 > **SSOT**: This document is the single source of truth for **thread_system API Reference**.
 
 > **Version**: 1.0.0
-> **Last Updated**: 2025-01-09
-> **Language**: [English]
+> **Last Updated**: 2026-12-20
+> **Language**: [English] | [한국어](API_REFERENCE.kr.md)
 
 ## Table of Contents
 
@@ -39,11 +39,14 @@ All public APIs of thread_system are contained in this namespace
 
 **Included Items**:
 - `thread_pool` - Task-based thread pool
-- `typed_thread_pool` - Type-safe thread pool
-- `mpmc_queue` - Multi-Producer Multi-Consumer queue
-- `spsc_queue` - Single-Producer Single-Consumer queue
-- `adaptive_queue` - Adaptive queue
-- Synchronization primitives
+- `typed_thread_pool_t` - Type-safe priority thread pool
+- `job_queue` - Mutex-based FIFO job queue with exact `size()` and optional `max_size`
+- `adaptive_job_queue` - Policy-driven adaptive queue (mutex / lock-free mode switching)
+- `queue_factory` - Factory for standard, adaptive, and requirements-based queues
+- `detail::lockfree_job_queue` - Internal 256-slot cache-line-permuted segmented FAAArrayQueue MPMC (`#822`)
+- `detail::concurrent_queue<T>` - Internal fine-grained locking generic MPMC queue
+- `dag_scheduler` - Dependency-aware DAG task scheduler
+- Synchronization & reclamation primitives (`safe_hazard_pointer`, `cancellation_token`, `sync_primitives`)
 
 ---
 
@@ -672,33 +675,25 @@ int main() {
 }
 ```
 
-### Lock-Free Queue
+### Adaptive Lock-Free Queue
 
 ```cpp
-#include <kcenon/thread/queues/mpmc_queue.h>
+#include <kcenon/thread/queue/adaptive_job_queue.h>
 
 using namespace kcenon::thread;
 
 int main() {
-    mpmc_queue<int> queue(1024);
+    // Uses internal 256-slot segmented FAAArrayQueue (detail::lockfree_job_queue)
+    adaptive_job_queue queue(adaptive_job_queue::policy::performance_first);
 
-    // Producer thread
-    std::thread producer([&queue]() {
-        for (int i = 0; i < 1000; ++i) {
-            queue.enqueue(i);
-        }
-    });
+    // Enqueue and dequeue jobs safely from multiple threads
+    queue.enqueue(std::make_unique<callback_job>([] {
+        return common::ok();
+    }));
 
-    // Consumer thread
-    std::thread consumer([&queue]() {
-        int value;
-        while (queue.dequeue(value)) {
-            std::cout << "Consumed: " << value << std::endl;
-        }
-    });
-
-    producer.join();
-    consumer.join();
+    if (auto res = queue.dequeue(); res.is_ok()) {
+        (void)res.value()->do_work();
+    }
 
     return 0;
 }
@@ -1618,6 +1613,6 @@ int main() {
 ---
 
 **Created**: 2025-11-21
-**Updated**: 2025-01-09
-**Version**: 1.0.0
+**Updated**: 2026-12-20
+**Version**: 2.0.0
 **Author**: kcenon@naver.com

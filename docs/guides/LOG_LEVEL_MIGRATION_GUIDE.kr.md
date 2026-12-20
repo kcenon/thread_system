@@ -292,10 +292,9 @@ A: `log_level_v2::off`를 레거시로 변환할 때 `critical`로 매핑됩니�
 
 ## 관련 문서
 
-<!-- TODO: target file does not exist -->
-- [LOG_LEVEL_UNIFICATION_PLAN.md](../advanced/LOG_LEVEL_UNIFICATION_PLAN.md)
+- [LOGGER_INTERFACE_MIGRATION_GUIDE.kr.md](LOGGER_INTERFACE_MIGRATION_GUIDE.kr.md)
 - [ERROR_SYSTEM_MIGRATION_GUIDE.md](../advanced/ERROR_SYSTEM_MIGRATION_GUIDE.md)
-- [logger_system LOG_LEVEL_SEMANTIC_STANDARD.md](../../../logger_system/docs/advanced/LOG_LEVEL_SEMANTIC_STANDARD.md)
+- [logger_system LOG_LEVEL_SEMANTIC_STANDARD.md](https://github.com/kcenon/logger_system/blob/main/docs/advanced/LOG_LEVEL_SEMANTIC_STANDARD.md)
 
 ## 개정 이력
 

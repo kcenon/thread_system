@@ -24,7 +24,7 @@ This guide has been split into two focused documents for easier navigation:
 ### Overview
 - [System Architecture Overview](ARCHITECTURE_OVERVIEW.md#1-system-architecture-overview)
 - [Core Module Component Hierarchy](ARCHITECTURE_OVERVIEW.md#2-core-module-component-hierarchy)
-- [Threading & Job Execution Flow](ARCHITECTURE_OVERVIEW.md#3-threading--job-execution-flow)
+- [Threading and Job Execution Flow](ARCHITECTURE_OVERVIEW.md#3-threading-and-job-execution-flow)
 
 ### Details
 - [Queue Capabilities Architecture](ARCHITECTURE_DETAILS.md#4-queue-capabilities-architecture)
