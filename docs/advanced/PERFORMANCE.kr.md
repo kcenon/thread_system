@@ -1,8 +1,8 @@
 ---
 doc_id: "THR-PERF-005"
 doc_title: "Thread System Performance Guide"
-doc_version: "1.0.0"
-doc_date: "2026-04-04"
+doc_version: "1.1.0"
+doc_date: "2026-12-20"
 doc_status: "Released"
 project: "thread_system"
 category: "PERF"
@@ -36,17 +36,20 @@ category: "PERF"
 
 Thread System framework는 다양한 workload 패턴에서 탁월한 성능을 제공합니다:
 
-### 주요 성능 하이라이트 (현재 아키텍처)
+### 주요 성능 하이라이트 (P0–P3 최적화 아키텍처)
 
-- **최고 처리량**: 최대 13.0M jobs/초 (1 worker, 빈 job - 이론적)
-- **실제 처리량**:
+> 상세한 단계별 CI A/B 검증 및 `queue_contention_benchmark` 수치는 [`../performance/BASELINE.md`](../performance/BASELINE.md) 및 [`../BENCHMARKS.kr.md`](../BENCHMARKS.kr.md)를 참조하세요. 아래 Apple M1 세부 표는 기존 v0.2 참조 데이터를 함께 보존합니다.
+
+- **CI 스레드 풀 처리량 (`ubuntu-24.04`)**: **3.05M–4.90M jobs/초** (최적화 전 `1.54M jobs/초` 대비 +98.31%~+218.51%)
+- **기존 참조 처리량 (Apple M1 v0.2)**:
   - Standard thread pool: 1.16M jobs/s (10 worker)
-  - Typed thread pool: 1.24M jobs/s (6 worker)
+  - Typed thread pool: 1.24M jobs/s (6 worker; P2에서 O(1) 에이징 추적 해제 및 고정 배열 큐로 고도화)
   - Adaptive job queue: 자동으로 최적 전략 선택
 - **낮은 지연 시간**:
-  - Standard pool: ~77 nanosecond job 스케줄링 지연 시간
-  - Adaptive queue: 경합 수준에 따라 96-580ns
-- **확장 효율성**: 8 코어에서 96% (이론적), 실제 55-56%
+  - CI P50 제출 지연 시간: **0.27–0.35 μs** (`BM_EmptyJobSubmission/1` A/B 중앙값 `241–325 ns`; Apple M1 레거시 참조 ~77 ns)
+  - Adaptive queue (`performance_first`, Xeon 6975P-C 4T–16T): **295.62–314.45 ns** (`13.08M–14.29M pairs/s`)
+- **세그먼트 Lock-free MPMC 큐**: 1T **20.00M pairs/s**, 4T–16T **11.20M–12.87M pairs/s** (`job_queue` 대비 ~2.9–3.1배)
+- **확장 효율성**: 8 worker 기준 누적 A/B 최대 **약 7.4배** (`BM_EmptyJobSubmission/8` `-86.5%`, `BM_JobThroughput/8/0` `-86.6%`)
 - **메모리 효율성**: <1MB 기본 메모리 사용량
 - **크로스 플랫폼**: Windows, Linux 및 macOS에서 일관된 성능
 - **간소화된 아키텍처**:
@@ -1245,7 +1248,7 @@ pool->start();
 | **CPU 바운드 작업** | Worker = hardware_concurrency() | 8 코어에서 96% 효율성 |
 | **I/O 바운드 작업** | Worker = hardware_concurrency() × 2 | I/O 대기의 좋은 중첩 |
 | **혼합 Workload** | Worker = hardware_concurrency() × 1.5 | 균형 잡힌 성능 |
-| **낮은 지연 시간** | Standard pool, 단일 job | ~77ns 제출 지연 시간 |
+| **낮은 지연 시간** | Standard pool, 단일 job | **0.27–0.35 μs** P50 CI (`ubuntu-24.04`), `BM_EmptyJobSubmission/1` ~241–325 ns |
 | **높은 처리량** | Batch 처리 활성화 | 최대 13M jobs/s 이론적 |
 | **우선순위 스케줄링** | Type당 3-4 worker가 있는 typed pool | 99.6% type 정확도 |
 
@@ -1263,17 +1266,18 @@ pool->start();
 Thread System framework는 간소화된 adaptive 아키텍처로 탁월한 성능 특성을 제공합니다:
 
 1. **높은 처리량**:
-   - Standard pool: 1.16M jobs/초 (프로덕션에서 입증됨)
-   - Adaptive queue: 모든 시나리오에 대한 자동 최적화
-   - Typed pool: 우선순위 전문화로 1.24M jobs/초
+   - `ubuntu-24.04` CI 풀 처리량 (P0–P3 완료): **3.05M–4.90M jobs/초** (기존 v0.2 10워커 참조: 1.16M jobs/s)
+   - 세그먼트 락프리 MPMC (`lockfree_job_queue`, Xeon 6975P-C 4T–16T): **11.20M–12.87M pairs/s** (`job_queue` 대비 약 2.9–3.1배)
+   - Adaptive queue (`performance_first`, 4T–16T): **13.08M–14.29M pairs/s** 자동 전략 최적화
+   - Typed pool: O(1) 인덱스 기반 에이징 해제, 고정 배열 큐, 바운드 버스트 드레인
 2. **낮은 지연 시간**:
-   - Standard pool: 77ns 스케줄링 오버헤드
-   - Adaptive queue: 자동 전략 선택으로 96-580ns
-   - 다양한 workload에서 일관된 성능
+   - CI P50 작업 제출 지연: **0.27–0.35 μs** (기존 기준선 대비 `-19.6%`~`-36.1%`)
+   - 1워커 풀 생성 지연: **241–292 ns** (A/B 누적 `-61.2%`)
+   - 인라인 `typed_future_job` + 단일 `enqueue_batch()` 디스패치로 할당 최소화
 3. **우수한 확장성**:
-   - Standard pool: 8 코어에서 96% 효율성
-   - Adaptive queue: 모든 경합 수준에서 성능 유지
-   - 높은 경합에서 최대 **3.46배 개선**
+   - 8워커 처리량 인터리브 A/B 누적 **약 7.4배** 개선 (`-86.6%`)
+   - Adaptive queue: 뮤텍스 모드와 256슬롯 세그먼트 MPMC 모드 간 자동 전환
+   - 이벤트 기반 Work-stealing 유휴 대기(`dequeue_wait_for()`)로 폴링 슬립 제거
 4. **메모리 효율성**:
    - Standard pool: <1MB 기본 메모리 사용량
    - 실제 사용량에 따른 동적 할당

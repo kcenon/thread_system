@@ -1,8 +1,8 @@
 ---
 doc_id: "THR-ARCH-001"
 doc_title: "thread_system 아키텍처"
-doc_version: "1.0.0"
-doc_date: "2026-04-04"
+doc_version: "1.1.0"
+doc_date: "2026-12-20"
 doc_status: "Released"
 project: "thread_system"
 category: "ARCH"
@@ -138,10 +138,10 @@ thread_system
 - Priority-based task execution (우선순위 기반)
 - Future/Promise 패턴
 
-**성능**:
-- Throughput: 1.2M ops/sec
-- Latency: 0.8 μs
-- Scalability: Near-linear up to 16 cores
+**성능 (`ubuntu-24.04` CI, P0–P3 완료)**:
+- Throughput: 3.05M–4.90M jobs/sec (`gbench_thread_pool`, 기준선 1.54M 대비); 세그먼트 락프리 MPMC 4–16스레드 11.20M–12.87M pairs/s
+- Latency (P50): 0.27–0.35 μs 제출 지연 (`BM_EmptyJobSubmission/1` A/B 중앙값 241–325 ns)
+- Scalability: 하드웨어 코어 수까지 선형에 가까운 확장성 ([BENCHMARKS.kr.md](BENCHMARKS.kr.md) 및 [BASELINE.md](performance/BASELINE.md) 참조)
 
 ---
 

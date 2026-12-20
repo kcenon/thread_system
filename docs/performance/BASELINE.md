@@ -1,7 +1,7 @@
 ---
 doc_id: "THR-PERF-007"
 doc_title: "Baseline Performance Metrics"
-doc_version: "2.0.0"
+doc_version: "2.1.0"
 doc_date: "2026-12-20"
 doc_status: "Accepted"
 project: "thread_system"
@@ -12,11 +12,11 @@ category: "PERF"
 
 > **SSOT**: This document is the single source of truth for **Baseline Performance Metrics**.
 
-**Document Version**: 2.0
+**Document Version**: 2.1
 **Created**: 2025-10-07
 **Updated**: 2026-12-20
 **System**: thread_system
-**Purpose**: Establish pre-optimization baseline performance metrics (`origin/main`, commit `3e90a0b4`) and compare against Tier 1 optimizations (`#807`, `#808`, `#809`)
+**Purpose**: Establish pre-optimization baseline performance metrics (`origin/main`, commit `3e90a0b4`) and track phased P0-P3 optimizations (`#812`-`#817`, PRs `#819`-`#823`)
 
 ---
 
@@ -198,14 +198,14 @@ python3 scripts/check_performance_regression.py --current current.json --baselin
 | Date | Version | Change | Impact | Approved By |
 |------|---------|--------|--------|-------------|
 | 2025-10-07 | 1.0 | Initial baseline template created | N/A | Initial setup |
-| 2026-12-20 | 2.0 | Pre-optimization baseline and Tier 1 comparison added | See Sections 1-2 | Benchmark harness |
-| 2026-12-20 | 2.1 | Phased optimization roadmap (P0-P3: #812-#817) | See Section 3 | Interleaved A/B CI |
+| 2026-12-20 | 2.0 | Recorded `origin/main` baseline (`3e90a0b4`) in `baseline-reference.json` and added Tier 1 (`#807`/`#808`/`#809`) comparison | Baseline established | Release validation |
+| 2026-12-20 | 2.1 | Completed phased optimization roadmap P0-P3 (`#812`-`#817`, PRs `#819`-`#822`, `develop` sync `#823`) | See Section 3 | Interleaved A/B CI |
 
 ---
 
 ## 3. Phased Performance Optimization Roadmap (P0-P3, Issues #812-#817)
 
-Following post-#810 regression analysis, four phased optimization PRs were delivered on `main` under strict CI interleaved A/B gating:
+Following post-#810 regression analysis, four phased optimization PRs were merged to `main` (and synced to `develop` via PR `#823`) under strict 5-round interleaved A/B CI gating with **0 unintended regressions**:
 
 - **Phase P0 (`#812`, `#813`, PR `#819`, commit `eb678729`)**:
   - Aligned CI benchmark build flags (`-O3 -DNDEBUG`, `--benchmark_repetitions=3 --benchmark_report_aggregates_only=true`) and `BM_ScalingEfficiency` batch setup inside `PauseTiming()`.
@@ -221,7 +221,39 @@ Following post-#810 regression analysis, four phased optimization PRs were deliv
   - Replaced `aging_typed_job_queue_t` O(N) `std::find` unregister with O(1) intrusive swap-and-pop under `jobs_mutex_`, added lockless `std::array` fast queues for `job_types`, replaced hot-path aging `dynamic_cast` with virtual `job::is_aging_job()`, enabled bounded burst draining in `typed_thread_worker_t`, added `steal_batch_into()`, and added event-driven `job_queue::dequeue_wait_for()` for work-stealing idle workers.
   - CI A/B (`ubuntu-24.04`, 5 rounds): 0 regressions across all 24 `thread_pool` benchmarks; standalone Throughput 4.90M jobs/s (+218.51% vs baseline), Latency P50 0.27 us (-36.09%).
 
-- **Phase P3 (`#817`)**:
-  - Replaced per-node `lockfree_job_queue` with a 256-slot cache-line-permuted segmented FAAArrayQueue + sharded `segment_pool` recycled via `safe_hazard_pointer_domain::retire_pinned`.
+- **Phase P3 (`#817`, PR `#822`, commit `af019a74`)**:
+  - Replaced per-node `lockfree_job_queue` with a 256-slot cache-line-permuted segmented FAAArrayQueue + 16-way sharded `segment_pool` recycled via `safe_hazard_pointer_domain::retire_pinned`.
   - Replaced `std::function` wrapper in `thread_pool::submit()` and batch `submit()` with inline `typed_future_job` + single `enqueue_batch()`, unified `callback_job` storage with `std::variant`, and added `inline_callable_job` / `make_callable_job`.
-| 2026-12-20 | 2.0 | Recorded `origin/main` baseline (`3e90a0b4`) in `baseline-reference.json` and added Tier 1 (`#807`/`#808`/`#809`) comparison | Baseline established | Release validation |
+  - CI A/B (`ubuntu-24.04`, 5 rounds): 0 regressions, 3 improvements, 2 noisy, 19 neutral across 24 benchmarks (`BM_EmptyJobSubmission/1` -13.2%, `BM_JobThroughput/1/0` -12.7%, `BM_JobThroughput/8/0` -11.7%).
+
+### 3.1 Compounded Interleaved A/B Summary (P0-P3, `ubuntu-24.04`)
+
+| Benchmark | P0 (`#819`) | P1 (`#820`) | P2 (`#821`) | P3 (`#822`) | Cumulative Delta | Speedup |
+|---|---:|---:|---:|---:|---:|---:|
+| `BM_ThreadPoolCreation/1` | +1.0% | -62.2% | -0.4% | +2.2% | -61.2% | 2.58x |
+| `BM_ThreadPoolCreation/2` | +1.8% | -50.6% | -0.6% | +1.0% | -49.5% | 1.98x |
+| `BM_ThreadPoolCreation/4` | +2.0% | -37.6% | -1.5% | +0.1% | -37.1% | 1.59x |
+| `BM_ThreadPoolCreation/8` | +1.8% | -21.7% | -0.0% | +0.9% | -18.8% | 1.23x |
+| `BM_EmptyJobSubmission/1` | -14.7% | -17.0% | +11.3% | -13.2% | -31.6% | 1.46x |
+| `BM_EmptyJobSubmission/4` | -48.4% | -2.2% | -4.4% | -8.3% | -55.7% | 2.26x |
+| `BM_EmptyJobSubmission/8` | -83.8% | -8.4% | +0.5% | -9.8% | -86.5% | 7.43x |
+| `BM_JobThroughput/1/0` | +0.7% | -17.8% | +15.2% | -12.7% | -16.7% | 1.20x |
+| `BM_JobThroughput/4/0` | -48.9% | -9.8% | -0.7% | -8.4% | -57.9% | 2.38x |
+| `BM_JobThroughput/8/0` | -83.4% | -8.3% | +0.1% | -11.7% | -86.6% | 7.45x |
+| `BM_JobThroughput/8/1` | -80.2% | -7.2% | +2.7% | -2.1% | -81.5% | 5.42x |
+| `BM_BatchJobSubmission/4/10` | -16.3% | -13.9% | -0.9% | -6.1% | -33.0% | 1.49x |
+| `BM_BatchJobSubmission/8/10` | -49.9% | -11.3% | +1.6% | -9.5% | -59.3% | 2.45x |
+| `BM_BatchJobSubmission/8/100` | -17.8% | -15.1% | +1.5% | -4.4% | -32.3% | 1.48x |
+| `BM_BatchJobSubmission/8/1000` | -2.9% | -15.9% | -1.0% | -1.2% | -20.1% | 1.25x |
+
+### 3.2 Same-CPU `queue_contention_benchmark` Summary
+
+- **Phase P1 on AMD EPYC 7763 (PR `#819` -> PR `#820`)**: `lockfree_queue` improved -11.1% at 1T (`54.36 -> 48.34 ns`), -29.2% at 4T (`755.42 -> 534.89 ns`), -30.8% at 8T (`738.59 -> 511.11 ns`), and -32.5% at 16T (`772.21 -> 521.20 ns`).
+- **Phase P3 on Intel Xeon 6975P-C (PR `#821` -> PR `#822`)**:
+
+| Queue Variant | 1T (Time / Ops) | 4T (Time / Ops) | 8T (Time / Ops) | 16T (Time / Ops) |
+|---|---:|---:|---:|---:|
+| `mutex_queue` (`job_queue`) | 14.97 ns (66.78M/s) | 839.50 ns (3.81M/s) | 951.10 ns (4.21M/s) | 966.57 ns (4.15M/s) |
+| `lockfree_queue` (P2 Michael-Scott) | 81.27 ns (12.30M/s) | 1061.61 ns (3.76M/s) | 1064.84 ns (4.49M/s) | 1035.42 ns (4.58M/s) |
+| `lockfree_queue` (P3 Segmented) | 49.99 ns (20.00M/s) | 352.64 ns (11.20M/s) | 354.97 ns (12.35M/s) | 357.41 ns (12.87M/s) |
+| `adaptive_queue_lockfree_mode` (P3) | 92.85 ns (10.77M/s) | 295.62 ns (13.47M/s) | 314.45 ns (13.08M/s) | 313.35 ns (14.29M/s) |

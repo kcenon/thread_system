@@ -1,8 +1,8 @@
 ---
 doc_id: "THR-QUAL-001"
 doc_title: "Thread System 프로덕션 품질"
-doc_version: "1.0.0"
-doc_date: "2026-04-04"
+doc_version: "1.1.0"
+doc_date: "2026-12-20"
 doc_status: "Released"
 project: "thread_system"
 category: "QUAL"
@@ -14,8 +14,8 @@ category: "QUAL"
 
 **언어:** [English](PRODUCTION_QUALITY.md) | **한국어**
 
-**버전**: 0.2.0
-**최종 업데이트**: 2025-11-28
+**버전**: 1.1.0
+**최종 업데이트**: 2026-12-20
 
 ---
 
@@ -314,27 +314,27 @@ Overall Status: ✅ EXCELLENT
 
 ### 기준선 메트릭
 
-**참조 플랫폼**: Apple M1 @ 3.2GHz, 16GB RAM, macOS Sonoma
+**CI 회귀 게이트 플랫폼**: `ubuntu-24.04` (동일 러너 5라운드 인터리브 A/B, Mann-Whitney U 검정); `queue_contention_benchmark`는 `Intel Xeon 6975P-C`에서 측정되었습니다. 상세 이력은 [BASELINE.md](performance/BASELINE.md)를 참조하세요.
 
-| 메트릭 | 기준선 | 임계값 | 현재 | 상태 |
-|-------|-------|-------|-----|------|
-| **표준 풀 처리량** | 1.16M jobs/s | ±5% | 1.16M jobs/s | ✅ 범위 내 |
-| **타입 풀 처리량** | 1.24M jobs/s | ±5% | 1.24M jobs/s | ✅ 범위 내 |
-| **작업 스케줄링 지연 (P50)** | 77 ns | ±10% | 80 ns | ✅ 범위 내 |
-| **락프리 큐 속도** | 71 μs/op | ±5% | 71 μs/op | ✅ 범위 내 |
-| **메모리 기준선 (8 워커)** | 2.6 MB | +20% | 2.6 MB | ✅ 범위 내 |
+| 메트릭 | 기준선 / 비교 대상 | 현재 (P0–P3 완료) | 상태 |
+|-------|-------|-----|------|
+| **CI 풀 처리량 (`ubuntu-24.04`)** | 1.54M jobs/s (`3e90a0b4`) | 3.05M–4.90M jobs/s | ✅ +98.3%~+218.5% |
+| **작업 제출 지연 (P50)** | 0.43 μs (`3e90a0b4`) | 0.27–0.35 μs | ✅ -19.6%~-36.1% |
+| **세그먼트 락프리 MPMC (16T)** | `mutex_queue` 966.57 ns (`4.15M/s`) | `357.41 ns` (`12.87M pairs/s`) | ✅ 뮤텍스 대비 ~3.10배 |
+| **타입 풀 에이징 해제** | O(N) `std::find` | O(1) 인덱스 swap-and-pop | ✅ 검증 완료 (10k 작업 / 73 ms ASan) |
+| **메모리 기준선 (8 워커)** | <3 MB | <3 MB | ✅ 범위 내 |
 
 ### 성능 회귀 탐지
 
 **CI 통합**:
-- 모든 커밋에서 벤치마크 스위트 실행
-- 기준선 임계값과 비교
-- >5% 성능 회귀 시 경고
+- `main` 대상 PR마다 `performance-regression.yml`을 통해 동일 러너 5라운드 인터리브 A/B 벤치마크 실행
+- Mann-Whitney U 검정으로 중앙값 비교 (wall-clock `>10%` 및 `p < 0.05`, 또는 결정적 지표 `>2%`)
+- [BASELINE.md](performance/BASELINE.md) 및 `baseline-reference.json` 대비 추이 기록
 
 **경고 임계값**:
-- **Critical** (>15% 회귀): 빌드 실패
-- **Warning** (>5% 회귀): PR 코멘트 추가
-- **Info** (<5% 변동): 정상 변동
+- **Critical** (`p < 0.05` & `>10%` A/B 회귀): 머지 전 원인 규명 및 수정 필수
+- **Warning** (CV `>15%` 노이즈 또는 하드웨어 상이 러너 간 `>5%` 변동): 정보성 검토
+- **Info**: 정상 변동 범위
 
 ---
 
