@@ -3,10 +3,12 @@ doc_id: "THR-ARCH-005"
 doc_title: "Threading Ecosystem Architecture"
 doc_version: "1.0.0"
 doc_date: "2026-04-04"
-doc_status: "Released"
+doc_status: "Deprecated"
 project: "thread_system"
 category: "ARCH"
 ---
+
+> **Deprecated / Archived**: Superseded by [docs/ARCHITECTURE.md](../../ARCHITECTURE.md).
 
 # Threading Ecosystem Architecture
 

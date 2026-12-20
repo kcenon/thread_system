@@ -1063,7 +1063,7 @@ Each module is self-contained:
 **See Also**:
 - [Feature Documentation](FEATURES.md)
 - [Performance Benchmarks](BENCHMARKS.md)
-- [Architecture Guide](advanced/ARCHITECTURE.md)
+- [Architecture Guide](ARCHITECTURE.md)
 - [Build Guide](guides/BUILD_GUIDE.md)
 
 ---

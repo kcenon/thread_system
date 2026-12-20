@@ -1,3 +1,13 @@
+---
+doc_id: "THR-QUAL-007"
+doc_title: "Installed Thread ABI Verification"
+doc_version: "1.0.0"
+doc_date: "2026-12-20"
+doc_status: "Released"
+project: "thread_system"
+category: "QUAL"
+---
+
 # Installed Thread ABI verification
 
 `installed-abi.yml` runs on main/develop pushes and PRs and on manual dispatch.

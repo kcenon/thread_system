@@ -13,22 +13,22 @@
 
 `thread_system` is a C++20 threading framework in the [kcenon](https://github.com/kcenon) ecosystem providing thread pools, job queues, hazard pointers, and cooperative cancellation. Release tags use `vMAJOR.MINOR.PATCH`; the `v1.0.0` root manifest and CMake project both declare `1.0.0` (see [docs/RELEASE_METADATA.md](docs/RELEASE_METADATA.md)).
 
-Benchmark suites, methodology, and measured figures are maintained separately in [docs/BENCHMARKS.md](docs/BENCHMARKS.md). CI validation and test metrics live in [docs/PRODUCTION_QUALITY.md](docs/PRODUCTION_QUALITY.md).
+Benchmark suites, methodology, and measured figures are maintained separately in [docs/BENCHMARKS.md](docs/BENCHMARKS.md) and [docs/performance/BASELINE.md](docs/performance/BASELINE.md). CI validation and test metrics live in [docs/PRODUCTION_QUALITY.md](docs/PRODUCTION_QUALITY.md).
 
 ## Key Features
 
 - **Thread Pools**: `thread_pool` and `typed_thread_pool` (priority-aware job routing), runtime worker management, and `kcenon::common::Result<T>` / `VoidResult` error handling.
-- **Queue Implementations**: Two public queue types — `job_queue` (mutex-backed FIFO with blocking wait, exact `size()`, and optional `max_size`) and `adaptive_job_queue` (switches between mutex and internal lock-free modes). `thread_pool` runs workers on `job_queue`; `adaptive_job_queue` is used standalone (see [Queue Selection Guide](docs/advanced/QUEUE_SELECTION_GUIDE.md)).
-- **Concurrency Primitives**: `hazard_pointer` / `safe_hazard_pointer` memory reclamation, hierarchical `cancellation_token`, `service_registry`, and worker policies (scheduling, idle behavior, CPU affinity).
+- **Queue Implementations**: Two public queue types — `job_queue` (mutex-backed FIFO with blocking wait, exact `size()`, and optional `max_size`) and `adaptive_job_queue` (switches between mutex and internal 256-slot segmented FAAArrayQueue `detail::lockfree_job_queue` modes). `thread_pool` runs workers on `job_queue`; `adaptive_job_queue` is used standalone (see [Queue Selection Guide](docs/advanced/QUEUE_SELECTION_GUIDE.md)).
+- **Concurrency Primitives**: `safe_hazard_pointer` memory reclamation, hierarchical `cancellation_token`, `service_registry`, and worker policies (scheduling, idle behavior, CPU affinity).
 - **C++20 Modules (Experimental)**: Optional `kcenon.thread` module target (`THREAD_BUILD_MODULES=ON`, CMake 3.28+, Clang 16+ / GCC 14+ / MSVC 2022 17.4+).
 
-## Quick Start
+## Getting Started
 
 ### Requirements
 
 | Dependency | Version | Required | Notes |
 |------------|---------|----------|-------|
-| C++20 Compiler | GCC 13+ / Clang 17+ / Apple Clang / MSVC 2022+ | Yes | `std::format` required; downstream dependents inherit GCC 13+ / Clang 17+ |
+| C++20 Compiler | GCC 13+ / Clang 17+ / Apple Clang 12+ / MSVC 19.30+ (2022+) | Yes | `std::format` required; downstream dependents inherit GCC 13+ / Clang 17+ |
 | CMake | 3.20+ | Yes | 3.28+ for C++20 modules |
 | [common_system](https://github.com/kcenon/common_system) | latest | Yes | Required Tier 0 dependency (`Result<T>`, `IExecutor`, concepts) |
 
@@ -47,7 +47,7 @@ find_package(thread_system CONFIG REQUIRED)
 target_link_libraries(your_target PRIVATE thread_system::thread_system)
 ```
 
-The registry currently provides `0.3.2`; use `FetchContent` below to build against `v1.0.0`.
+The source-local overlay in [`vcpkg-ports/kcenon-thread-system/vcpkg.json`](vcpkg-ports/kcenon-thread-system/vcpkg.json) at HEAD declares `1.0.0`, while the published [kcenon vcpkg registry](https://github.com/kcenon/vcpkg-registry) currently provides `0.3.2#3`; use `FetchContent` below or the overlay port to build against `v1.0.0`.
 
 ### Building from Source & FetchContent
 
@@ -137,7 +137,7 @@ int main() {
 | Option | Default | Description |
 |--------|---------|-------------|
 | `KCENON_WITH_COMMON_SYSTEM` | `ON` | Required `common_system` integration |
-| `KCENON_WITH_LOGGER_SYSTEM` | `OFF` | Optional `logger_system` integration |
+| `KCENON_WITH_LOGGER_SYSTEM` | `OFF` | Optional deprecated `logger_system` integration |
 | `THREAD_BUILD_INTEGRATION_TESTS` | `ON` | Build integration tests |
 | `THREAD_ENABLE_WORK_STEALING` | `OFF` | Enable work-stealing scheduler |
 | `THREAD_BUILD_MODULES` | `OFF` | Build experimental C++20 module target |
@@ -149,6 +149,12 @@ int main() {
 
 `thread_system` sits at **Tier 1** of the 14-repository kcenon C++20 ecosystem, depending on `common_system` (Tier 0). Downstream consumers include `monitoring_system`, `network_system`, `messaging_system`, `file_trans_system`, `pacs_system`, `pacs_bridge` (integrated), `dicom_viewer` (transitive), and optionally `logger_system` and `database_system`.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/diagrams/ecosystem-self-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/diagrams/ecosystem-self.svg">
+  <img src="docs/assets/diagrams/ecosystem-self.svg" alt="kcenon 14-repository ecosystem topology highlighting thread_system">
+</picture>
+
 Builds and tests run in [ci.yml](.github/workflows/ci.yml) across Linux (GCC/Clang), macOS (Apple Clang), and Windows (MSVC), alongside [valgrind.yml](.github/workflows/valgrind.yml) and [coverage.yml](.github/workflows/coverage.yml). See [docs/contributing/VERIFICATION_GATES.md](docs/contributing/VERIFICATION_GATES.md) for current sanitizer exclusions and gate rules, [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md) for dependency details, and [kcenon Ecosystem Overview](https://github.com/kcenon/common_system/blob/main/docs/ECOSYSTEM_OVERVIEW.md) for the full 14-repository catalog.
 
 ## Documentation
@@ -156,11 +162,12 @@ Builds and tests run in [ci.yml](.github/workflows/ci.yml) across Linux (GCC/Cla
 | Document | Description |
 |----------|-------------|
 | [Quick Start Guide](docs/guides/QUICK_START.md) | Setup, vcpkg, and first build |
-| [Architecture](docs/advanced/ARCHITECTURE.md) | Core design, thread pools, and internals |
-| [API Reference](docs/advanced/API_REFERENCE.md) | Public classes, queues, and error codes |
+| [Architecture](docs/ARCHITECTURE.md) | Core design, thread pools, and internals |
+| [API Reference](docs/API_REFERENCE.md) | Public classes, queues, and error codes |
 | [Features](docs/FEATURES.md) | Detailed feature overview |
 | [Queue Selection Guide](docs/advanced/QUEUE_SELECTION_GUIDE.md) | Choosing between `job_queue` and `adaptive_job_queue` |
 | [Benchmarks](docs/BENCHMARKS.md) | Reproducible benchmark suites and measurements |
+| [Performance Baseline](docs/performance/BASELINE.md) | Interleaved A/B baselines and P0–P3 metrics |
 | [Production Quality](docs/PRODUCTION_QUALITY.md) | CI, testing, coverage, and sanitizer status |
 | [Release Metadata](docs/RELEASE_METADATA.md) | Tag conventions and source-local port notes |
 | [SOUP Compliance](docs/SOUP.md) | IEC 62304 third-party software provenance |

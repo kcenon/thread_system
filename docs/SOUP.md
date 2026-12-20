@@ -2,7 +2,7 @@
 doc_id: "THR-PROJ-006"
 doc_title: "SOUP List &mdash; thread_system"
 doc_version: "1.0.0"
-doc_date: "2026-04-04"
+doc_date: "2026-12-20"
 doc_status: "Released"
 project: "thread_system"
 category: "PROJ"
@@ -20,8 +20,8 @@ category: "PROJ"
 | Document | Version |
 |----------|---------|
 | IEC 62304 Reference | &sect;8.1.2 Software items from SOUP |
-| Last Reviewed | 2026-03-10 |
-| thread_system Version | 0.1.0 |
+| Last Reviewed | 2026-12-20 |
+| thread_system Version | 1.0.0 |
 
 ---
 
@@ -37,7 +37,7 @@ category: "PROJ"
 
 | ID | Name | Manufacturer | Version | License | Usage | Safety Class | Linking | Known Anomalies |
 |----|------|-------------|---------|---------|-------|-------------|---------|-----------------|
-| SOUP-002 | [spdlog](https://github.com/gabime/spdlog) | Gabi Melman | 1.13.0 | MIT | Fast C++ logging library (optional `logging` feature) | A | Header-only or shared | None |
+| SOUP-002 | [spdlog](https://github.com/gabime/spdlog) | Gabi Melman | 1.15.3 | MIT | Fast C++ logging library (optional `logging` feature) | A | Header-only or shared | None |
 
 ---
 
@@ -45,8 +45,8 @@ category: "PROJ"
 
 | ID | Name | Manufacturer | Version | License | Usage | Qualification |
 |----|------|-------------|---------|---------|-------|--------------|
-| SOUP-T01 | [Google Test](https://github.com/google/googletest) | Google | 1.14.0 | BSD-3-Clause | Unit testing framework (includes GMock) | Required |
-| SOUP-T02 | [Google Benchmark](https://github.com/google/benchmark) | Google | 1.8.3 | Apache-2.0 | Performance benchmarking framework | Not required |
+| SOUP-T01 | [Google Test](https://github.com/google/googletest) | Google | 1.17.0 | BSD-3-Clause | Unit testing framework (includes GMock) | Required |
+| SOUP-T02 | [Google Benchmark](https://github.com/google/benchmark) | Google | 1.9.5 | Apache-2.0 | Performance benchmarking framework | Not required |
 
 ---
 
@@ -68,9 +68,9 @@ All SOUP versions are pinned in `vcpkg.json` via the `overrides` field:
 {
   "overrides": [
     { "name": "simdutf", "version": "5.2.5" },
-    { "name": "spdlog", "version": "1.13.0" },
-    { "name": "gtest", "version": "1.14.0" },
-    { "name": "benchmark", "version": "1.8.3" }
+    { "name": "spdlog", "version": "1.15.3" },
+    { "name": "gtest", "version": "1.17.0" },
+    { "name": "benchmark", "version": "1.9.5" }
   ]
 }
 ```

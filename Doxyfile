@@ -94,18 +94,10 @@ WARN_AS_ERROR          = NO
 WARN_IF_INCOMPLETE_DOC = YES
 WARN_FORMAT            = "$file:$line: $text"
 WARN_LOGFILE           =
-INPUT                  = ./core \
-                         ./interfaces \
-                         ./utilities \
+INPUT                  = ./include \
                          ./src \
-                         ./include \
-                         ./examples \
-                         ./docs/mainpage.dox \
-                         ./docs/tutorial_threadpool.dox \
-                         ./docs/tutorial_dag.dox \
-                         ./docs/tutorial_lockfree.dox \
-                         ./docs/faq.dox \
-                         ./docs/troubleshooting.dox
+                         ./docs \
+                         ./README.md
 INPUT_ENCODING         = UTF-8
 FILE_PATTERNS          = *.c \
                          *.cc \
@@ -115,12 +107,15 @@ FILE_PATTERNS          = *.c \
                          *.hh \
                          *.hpp \
                          *.tpp \
-                         *.cppm
+                         *.cppm \
+                         *.md \
+                         *.dox
 RECURSIVE              = YES
 EXCLUDE                = ./build \
                          ./vcpkg \
                          ./vcpkg_installed \
-                         ./documents
+                         ./documents \
+                         ./docs/archive
 EXCLUDE_SYMLINKS       = NO
 EXCLUDE_PATTERNS       = */CMakeFiles/* \
                          */.git/* \
@@ -134,7 +129,7 @@ EXAMPLE_PATH           = ./examples
 EXAMPLE_PATTERNS       = *.cpp \
                          *.h
 EXAMPLE_RECURSIVE      = YES
-IMAGE_PATH             =
+IMAGE_PATH             = ./docs/assets/diagrams
 INPUT_FILTER           =
 FILTER_PATTERNS        =
 FILTER_SOURCE_FILES    = NO
@@ -201,6 +196,7 @@ ENABLE_PREPROCESSING   = YES
 MACRO_EXPANSION        = YES
 EXPAND_ONLY_PREDEF     = NO
 SEARCH_INCLUDES        = YES
+INCLUDE_PATH           = ./include
 SKIP_FUNCTION_MACROS   = YES
 ALIASES                = "thread_safety=@par Thread Safety:^^" \
                          "performance=@par Performance:^^"

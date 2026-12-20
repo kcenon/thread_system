@@ -1038,7 +1038,7 @@ thread_system은 다음을 제공하는 포괄적인 고성능 스레딩 프레�
 
 **참고**:
 - [성능 벤치마크](BENCHMARKS.md)
-- [아키텍처 가이드](advanced/ARCHITECTURE.md)
+- [아키텍처 가이드](ARCHITECTURE.kr.md)
 - [API 레퍼런스](API_REFERENCE.kr.md)
 - [사용자 가이드](advanced/USER_GUIDE.kr.md)
 

@@ -3,10 +3,12 @@ doc_id: "THR-ARCH-009"
 doc_title: "Architecture - Thread System"
 doc_version: "1.1.0"
 doc_date: "2026-12-20"
-doc_status: "Released"
+doc_status: "Deprecated"
 project: "thread_system"
 category: "ARCH"
 ---
+
+> **Deprecated / Archived**: Superseded by [docs/ARCHITECTURE.md](../../ARCHITECTURE.md) and [docs/ARCHITECTURE_OVERVIEW.md](../../ARCHITECTURE_OVERVIEW.md).
 
 # Architecture - Thread System
 

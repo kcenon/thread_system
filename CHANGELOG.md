@@ -13,10 +13,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Changed
 
+- Relicense `thread_system` to `Apache-2.0 WITH LLVM-exception` ([#801](https://github.com/kcenon/thread_system/pull/801))
 - Expand `README.kr.md` to mirror the full English `README.md` heading structure ([#698](https://github.com/kcenon/thread_system/issues/698))
 
 ### Fixed
 
+- Wait for active workers in `ExecutorAdapterTest` setup to eliminate teardown race flakiness ([#833](https://github.com/kcenon/thread_system/pull/833))
 - `thread_worker` no longer leaves `current_job_` pointing at a destroyed job when the job throws, which `stop()` and `set_job_queue()` then read; a throwing job is now counted as a failed job instead of a worker failure, and an exception that does not derive from `std::exception` no longer terminates the process ([#771](https://github.com/kcenon/thread_system/issues/771))
 - `safe_hazard_pointer_record::protect()`, hazard-slot scans, and `lockfree_job_queue` validation reloads now use `std::memory_order_seq_cst` so store-buffering reordering cannot miss a live hazard pointer during reclamation ([#772](https://github.com/kcenon/thread_system/issues/772))
 - `lockfree_job_queue::node_pool::acquire()` now protects the freelist pop against ABA with a tagged pointer / version counter ([#773](https://github.com/kcenon/thread_system/issues/773))
@@ -25,10 +27,16 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ### Performance
 
+- **P0**: Fix spinner oversubscription, add work-conserving chained wakeups, adaptive batch dequeue sizing, and normalize CI benchmark flags ([#819](https://github.com/kcenon/thread_system/pull/819))
+- **P1**: Pack `MetricsBase`/`ThreadPoolMetrics` by writer role (`alignas(64)`), embed `basic_metrics_`, add lazy diagnostics, 32-way retired stripes, and 16-way sharded `node_pool` ([#820](https://github.com/kcenon/thread_system/pull/820))
+- **P2**: Replace `aging_typed_job_queue_t` O(N) unregister with O(1) swap-and-pop, add fixed `job_types` queues, burst draining, and event-driven `job_queue::dequeue_wait_for()` ([#821](https://github.com/kcenon/thread_system/pull/821))
+- **P3**: Replace `detail::lockfree_job_queue` with 256-slot cache-line-permuted segmented FAAArrayQueue + 16-way sharded `segment_pool`, and replace `std::function` in `submit()` with inline `typed_future_job` ([#822](https://github.com/kcenon/thread_system/pull/822))
 - Remove the process-wide `retire_mutex_` and linear/quadratic scans from `detail::lockfree_job_queue::dequeue()` using per-thread retired lists, per-thread reserved hazard records, linear-time collection, a non-allocating `retire()` overload, and atomic `adaptive_job_queue` counters; add `queue_contention_benchmark` ([#776](https://github.com/kcenon/thread_system/issues/776))
 
 ### Documentation
 
+- Update `BASELINE.md`, `BENCHMARKS.md`, and architecture docs for P0-P3 results ([#823](https://github.com/kcenon/thread_system/pull/823), [#824](https://github.com/kcenon/thread_system/pull/824))
+- Trim `README.md` / `README.kr.md`, remove unsupported qualifiers and figures, and enforce `scripts/readme_lint.py` ([#803](https://github.com/kcenon/thread_system/pull/803), [#805](https://github.com/kcenon/thread_system/pull/805))
 - Document `thread_pool`'s default mutex-based `job_queue`, actual CMake target and aliases, and `lockfree_job_queue` bounded-retry/destructor contracts ([#777](https://github.com/kcenon/thread_system/issues/777))
 - Align README and documentation lock-free queue performance claims with `queue_contention_benchmark` measurements ([#776](https://github.com/kcenon/thread_system/issues/776))
 
@@ -61,7 +69,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 - Replace `throw` statements with `Result<T>` in all public API headers ([#675](https://github.com/kcenon/thread_system/issues/675))
 - Add deprecation markers for v1.0 API freeze ([#676](https://github.com/kcenon/thread_system/issues/676))
 - Remove deprecated job classes, resilience headers, and policy methods ([#611](https://github.com/kcenon/thread_system/issues/611))
-- Standardize license headers to short BSD-3-Clause format ([#641](https://github.com/kcenon/thread_system/issues/641))
+- Standardize license headers to short Apache-2.0 WITH LLVM-exception format ([#641](https://github.com/kcenon/thread_system/issues/641))
 - Standardize CMake export naming to `thread_system-targets` ([#588](https://github.com/kcenon/thread_system/issues/588))
 - Standardize minimum CMake version to 3.20 ([#621](https://github.com/kcenon/thread_system/issues/621))
 - Migrate vcpkg version field to `version-semver` ([#624](https://github.com/kcenon/thread_system/issues/624))

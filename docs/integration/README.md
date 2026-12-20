@@ -18,12 +18,13 @@ This directory contains integration guides for using thread_system with other KC
 
 ## Integration Guides
 
-<!-- TODO: target files do not exist -->
-- [With Common System](with-common-system.md) - IExecutor interface implementation
-- [With Logger System](with-logger.md) - Thread-safe logging
-- [With Monitoring System](with-monitoring.md) - Thread pool metrics
-- [With Network System](with-network-system.md) - Async I/O operations
-- [With Database System](with-database-system.md) - Connection pool management
+See [Ecosystem Integration](../ECOSYSTEM.md) and [Advanced Integration Guide](../advanced/INTEGRATION.md) for cross-system integration patterns:
+
+- **common_system** ([repository](https://github.com/kcenon/common_system)) - `IExecutor` interface implementation via `common_executor_adapter`
+- **logger_system** ([repository](https://github.com/kcenon/logger_system)) - Thread-safe async logging via `common::interfaces::ILogger`
+- **monitoring_system** ([repository](https://github.com/kcenon/monitoring_system)) - Thread pool metrics and diagnostics
+- **network_system** ([repository](https://github.com/kcenon/network_system)) - Async I/O worker dispatch
+- **database_system** ([repository](https://github.com/kcenon/database_system)) - Connection pool worker management
 
 ## Quick Start
 

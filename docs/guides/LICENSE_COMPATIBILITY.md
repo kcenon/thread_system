@@ -2,7 +2,7 @@
 doc_id: "THR-PROJ-014"
 doc_title: "License Compatibility Analysis"
 doc_version: "1.0.0"
-doc_date: "2026-04-04"
+doc_date: "2026-12-20"
 doc_status: "Released"
 project: "thread_system"
 category: "PROJ"
@@ -23,22 +23,23 @@ category: "PROJ"
 
 | Package | License | Compatibility | Notes |
 |---------|---------|---------------|-------|
-| libiconv | LGPL-2.1+ | ✅ Compatible | LGPL allows dynamic linking without copyleft obligations |
+| simdutf (5.2.5) | MIT OR Apache-2.0 | ✅ Compatible | Dual permissive license; replaced `libiconv` (LGPL-2.1) in v0.3.0 (#560) |
+| kcenon-common-system | Apache-2.0 WITH LLVM-exception | ✅ Compatible | Required Tier 0 foundation dependency |
 
-> **Note**: As of this release, thread_system uses C++20 `std::format` exclusively. No external formatting library dependency exists.
+> **Note**: As of this release, `thread_system` uses C++20 `std::format` exclusively (no external formatting library) and `simdutf` (no LGPL dependencies).
 
 ### Testing Dependencies
 
 | Package | License | Compatibility | Notes |
 |---------|---------|---------------|-------|
-| gtest | BSD-3-Clause | ✅ Compatible | BSD is compatible with MIT |
-| benchmark | Apache-2.0 | ✅ Compatible | Apache 2.0 is compatible with MIT |
+| gtest (1.17.0) | BSD-3-Clause | ✅ Compatible | BSD-3-Clause is compatible with Apache-2.0 WITH LLVM-exception |
+| benchmark (1.9.5) | Apache-2.0 | ✅ Compatible | Apache-2.0 is compatible with Apache-2.0 WITH LLVM-exception |
 
 ### Logging Dependencies
 
 | Package | License | Compatibility | Notes |
 |---------|---------|---------------|-------|
-| spdlog | MIT | ✅ Compatible | Identical license, no restrictions |
+| spdlog (1.15.3, dev/optional) | MIT | ✅ Compatible | MIT is compatible with Apache-2.0 WITH LLVM-exception |
 
 ## Compatibility Matrix
 
@@ -52,10 +53,10 @@ category: "PROJ"
 | License | Attribution Required | Share Alike | Patent Grant | Commercial Use |
 |---------|---------------------|-------------|--------------|----------------|
 | Apache-2.0 WITH LLVM-exception (our project) | ✅ (waived for embedded object form) | ❌ | ✅ | ✅ |
+| MIT OR Apache-2.0 (simdutf) | ✅ | ❌ | ✅ (via Apache-2.0 option) | ✅ |
 | MIT (spdlog - optional) | ✅ | ❌ | ❌ | ✅ |
 | BSD-3-Clause (gtest) | ✅ | ❌ | ❌ | ✅ |
 | Apache-2.0 (benchmark) | ✅ | ❌ | ✅ | ✅ |
-| LGPL-2.1+ (libiconv) | ✅ | ⚠️ (Dynamic only) | ❌ | ✅ |
 
 ## Compliance Requirements
 
@@ -65,76 +66,66 @@ All dependencies require attribution in distributed software:
 ```
 This software uses the following open source packages:
 
+- simdutf (MIT OR Apache-2.0) - Copyright simdutf contributors
 - gtest (BSD-3-Clause) - Copyright 2008, Google Inc.
 - benchmark (Apache 2.0) - Copyright 2015 Google Inc.
 - spdlog (MIT License, optional) - Copyright (c) 2016 Gabi Melman
-- libiconv (LGPL-2.1+) - Copyright (C) 1999-2003 Free Software Foundation, Inc.
 ```
 
 ### Distribution Requirements
 
 #### Binary Distribution
-- Include license notices for all dependencies
-- Provide source code access for LGPL components (libiconv)
-- No additional obligations for MIT/BSD/Apache components
+- Include license notices for all dependencies (see `LICENSE-THIRD-PARTY` and `NOTICE`)
+- No copyleft source distribution obligations (no LGPL/GPL dependencies)
 
 #### Source Distribution
 - Include original license files
 - Maintain copyright notices
-- Document any modifications to LGPL components
 
 ## Risk Assessment
 
 ### Low Risk ✅
-- **MIT Dependencies** (spdlog - optional): Identical license, no conflicts
-- **BSD Dependencies** (gtest): Very permissive, widely compatible
+- **Dual Permissive Dependencies** (simdutf: MIT OR Apache-2.0): Fully compatible, static or dynamic linking
+- **MIT Dependencies** (spdlog - optional): Permissive, compatible with Apache-2.0 WITH LLVM-exception
+- **BSD Dependencies** (gtest): Very permissive, widely compatible with Apache-2.0 WITH LLVM-exception
 - **Apache 2.0 Dependencies** (benchmark): Patent protection, commercial friendly
-
-### Medium Risk ⚠️
-- **LGPL Dependencies** (libiconv): Requires dynamic linking to avoid copyleft
-  - **Mitigation**: Use as shared library, don't statically link
-  - **Alternative**: Consider using platform-native character conversion APIs
 
 ### Recommendations
 
 1. **Current Setup**: All dependencies are compatible with Apache-2.0 WITH LLVM-exception
-2. **Dynamic Linking**: CMake build-time check verifies libiconv is dynamically linked
-3. **Attribution**: See LICENSE-THIRD-PARTY for comprehensive license notices
+2. **Static or Dynamic Linking**: Both linking modes are permitted without copyleft obligations
+3. **Attribution**: See [LICENSE-THIRD-PARTY](../../LICENSE-THIRD-PARTY) and [NOTICE](../../NOTICE) for comprehensive license notices
 4. **Documentation**: Maintain this compatibility analysis
 
 ## Legal Review
 
 ### Review Status
 - ✅ **Initial Review**: Completed 2025-09-13
-- ✅ **License Scanning**: All dependencies scanned
+- ✅ **License Scanning**: All dependencies scanned via OSV/SBOM workflows
 - ✅ **Compatibility Check**: No conflicts identified
 - ⏳ **Legal Counsel Review**: Recommended for commercial distribution
 
 ### Action Items
-- [x] Verify libiconv dynamic linking in build system (CMake check added)
+- [x] Replace LGPL `libiconv` with `simdutf` (`MIT OR Apache-2.0`)
 - [x] Create comprehensive attribution document (LICENSE-THIRD-PARTY)
-- [ ] Establish license scanning automation
+- [x] Establish license and CVE scanning automation (`.github/workflows/cve-scan.yml`, `.github/workflows/sbom.yml`)
 - [ ] Schedule quarterly license compatibility reviews
 
 ## Alternative Licensing Strategies
 
 ### Dual Licensing Option
-If GPL compatibility becomes required:
-- Consider dual licensing under MIT/GPL
-- Allows integration with GPL projects
-- Maintains commercial flexibility under MIT
+If specific downstream redistribution terms become required:
+- Maintain permissive `Apache-2.0 WITH LLVM-exception` compatibility (including GPLv2 compatibility via LLVM exception)
+- Ensure all runtime dependencies remain permissive
 
 ### Dependency Alternatives
-For stricter license requirements:
-- **libiconv**: Use platform-native APIs or MIT-licensed alternatives
-- **benchmark**: Consider MIT-licensed alternatives like Celero
-- **Current setup recommended**: All current dependencies are business-friendly
+All current dependencies (`simdutf`, `gtest`, `benchmark`, `spdlog`) are permissive and business-friendly.
 
 ## Contact Information
 **Legal Questions**: Contact project maintainer  
 **License Compliance Officer**: Backend Developer  
-**Last Review Date**: 2026-03-06
-**Next Review Date**: 2026-06-06
+**Last Review Date**: 2026-12-20
+**Next Review Date**: 2027-03-20
 ---
 
-*Last Updated: 2026-03-06*
+*Last Updated: 2026-12-20*

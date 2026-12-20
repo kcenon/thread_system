@@ -1,3 +1,5 @@
+> **Deprecated / Archived**: Historical point-in-time documentation audit report (2026-04-14). Superseded by automated `doc_audit` and `diagram-gen` checks.
+
 # Document Review Report — thread_system
 
 **Generated**: 2026-04-14

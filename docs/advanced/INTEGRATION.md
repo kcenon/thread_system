@@ -12,7 +12,7 @@ category: "INTR"
 
 > **SSOT**: This document is the single source of truth for **Integration Guide - Thread System**.
 
-> **Language:** **English** <!-- TODO: target file does not exist --> | [한국어](INTEGRATION.kr.md)
+> **Language:** **English**
 
 ## Overview
 

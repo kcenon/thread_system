@@ -650,7 +650,7 @@ utilities (의존성 없음)
 **참고 문서**:
 - [기능 문서](FEATURES.md) / [기능 문서 (한국어)](FEATURES.kr.md)
 - [성능 벤치마크](BENCHMARKS.md) / [성능 벤치마크 (한국어)](BENCHMARKS.kr.md)
-- [아키텍처 가이드](advanced/ARCHITECTURE.md)
+- [아키텍처 가이드](ARCHITECTURE.kr.md)
 - [빌드 가이드](guides/BUILD_GUIDE.md)
 
 ---

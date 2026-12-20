@@ -1,0 +1,107 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 515" width="840" height="515" role="img" aria-label="Cooperative Cancellation Token Hierarchy">
+  <title>Cooperative Cancellation Token Hierarchy</title>
+  <defs>
+    <filter id="shadow" x="-4%" y="-4%" width="108%" height="114%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#000000" flood-opacity="0.40"/>
+    </filter>
+    <marker id="arrow-indigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#818cf8"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#60a5fa"/>
+    </marker>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2dd4bf"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#fbbf24"/>
+    </marker>
+    <marker id="arrow-emerald" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#34d399"/>
+    </marker>
+    <marker id="arrow-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#c084fc"/>
+    </marker>
+    <marker id="arrow-rose" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#fb7185"/>
+    </marker>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#94a3b8"/>
+    </marker>
+  </defs>
+  <rect width="840" height="515" rx="12" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+  <text x="24" y="34" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#f8fafc">Cooperative Cancellation Token Hierarchy</text>
+  <text x="24" y="54" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12" fill="#94a3b8">cancellation_token::create_linked() with weak_ptr cycle-safe propagation</text>
+  <g class="dg-pill">
+    <rect x="722.4" y="20" width="93.6" height="20" rx="10" fill="#0f172a" stroke="#c084fc" stroke-width="1"/>
+    <text x="769.2" y="33.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="10" font-weight="600" fill="#f3e8ff" text-anchor="middle">weak_ptr Safe</text>
+  </g>
+  <line x1="24" y1="66" x2="816" y2="66" stroke="#334155" stroke-width="1"/>
+  <g class="dg-card">
+    <rect x="272" y="84" width="185.5" height="81" rx="10" fill="#2c0a14" stroke="#fb7185" stroke-width="1.5" filter="url(#shadow)"/>
+    <path d="M282,84 h165.5 a10,10 0 0 1 10,10 v18 h-185.5 v-18 a10,10 0 0 1 10,-10 z" fill="#881337" opacity="0.90"/>
+    <line x1="272" y1="112" x2="457.5" y2="112" stroke="#fb7185" stroke-width="0.8" opacity="0.45"/>
+    <text x="286" y="102.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" fill="#ffe4e6">system_shutdown_token</text>
+    <text x="286" y="128" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">shared_ptr&lt;token_state&gt;</text>
+    <text x="286" y="144.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">cancel() -&gt; atomic exchange</text>
+  </g>
+  <g class="dg-card">
+    <rect x="28" y="221" width="180" height="81" rx="10" fill="#172554" stroke="#60a5fa" stroke-width="1.5" filter="url(#shadow)"/>
+    <path d="M38,221 h160 a10,10 0 0 1 10,10 v18 h-180 v-18 a10,10 0 0 1 10,-10 z" fill="#1e3a8a" opacity="0.90"/>
+    <line x1="28" y1="249" x2="208" y2="249" stroke="#60a5fa" stroke-width="0.8" opacity="0.45"/>
+    <text x="42" y="239.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" fill="#dbeafe">DB Operation Token</text>
+    <text x="42" y="265" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">weak_ptr callback</text>
+    <text x="42" y="281.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">Close DB conn</text>
+  </g>
+  <g class="dg-card">
+    <rect x="274.8" y="221" width="180" height="81" rx="10" fill="#042f2e" stroke="#2dd4bf" stroke-width="1.5" filter="url(#shadow)"/>
+    <path d="M284.8,221 h160 a10,10 0 0 1 10,10 v18 h-180 v-18 a10,10 0 0 1 10,-10 z" fill="#115e59" opacity="0.90"/>
+    <line x1="274.8" y1="249" x2="454.8" y2="249" stroke="#2dd4bf" stroke-width="0.8" opacity="0.45"/>
+    <text x="288.8" y="239.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" fill="#ccfbf1">Network Op Token</text>
+    <text x="288.8" y="265" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">weak_ptr callback</text>
+    <text x="288.8" y="281.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">Abort socket I/O</text>
+  </g>
+  <g class="dg-card">
+    <rect x="521.5" y="221" width="180" height="81" rx="10" fill="#1e1b4b" stroke="#818cf8" stroke-width="1.5" filter="url(#shadow)"/>
+    <path d="M531.5,221 h160 a10,10 0 0 1 10,10 v18 h-180 v-18 a10,10 0 0 1 10,-10 z" fill="#312e81" opacity="0.90"/>
+    <line x1="521.5" y1="249" x2="701.5" y2="249" stroke="#818cf8" stroke-width="0.8" opacity="0.45"/>
+    <text x="535.5" y="239.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" fill="#e0e7ff">Worker Compute Token</text>
+    <text x="535.5" y="265" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">weak_ptr callback</text>
+    <text x="535.5" y="281.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">Stop loop cleanly</text>
+  </g>
+  <g class="dg-card">
+    <rect x="274.8" y="358" width="180" height="81" rx="10" fill="#271a03" stroke="#fbbf24" stroke-width="1.5" filter="url(#shadow)"/>
+    <path d="M284.8,358 h160 a10,10 0 0 1 10,10 v18 h-180 v-18 a10,10 0 0 1 10,-10 z" fill="#78350f" opacity="0.90"/>
+    <line x1="274.8" y1="386" x2="454.8" y2="386" stroke="#fbbf24" stroke-width="0.8" opacity="0.45"/>
+    <text x="288.8" y="376.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" fill="#fef3c7">Sub-Task Token</text>
+    <text x="288.8" y="402" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">create_linked({t2})</text>
+    <text x="288.8" y="418.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">Observes is_cancelled()</text>
+  </g>
+  <path d="M 364.8 165 L 364.8 193 L 118 193 L 118 219" fill="none" stroke="#fb7185" stroke-width="1.6" marker-end="url(#arrow-rose)"/>
+  <g class="dg-edge-label">
+    <rect x="184.4" y="184" width="114" height="18" rx="4" fill="#1e293b" fill-opacity="0.95" stroke="#475569" stroke-width="0.9"/>
+    <text x="241.4" y="196.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="10" font-weight="600" fill="#fb7185" text-anchor="middle">notify via weak_ptr</text>
+  </g>
+  <path d="M 364.8 165 L 364.8 219" fill="none" stroke="#fb7185" stroke-width="1.6" marker-end="url(#arrow-rose)"/>
+  <g class="dg-edge-label">
+    <rect x="307.8" y="183" width="114" height="18" rx="4" fill="#1e293b" fill-opacity="0.95" stroke="#475569" stroke-width="0.9"/>
+    <text x="364.8" y="195.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="10" font-weight="600" fill="#fb7185" text-anchor="middle">notify via weak_ptr</text>
+  </g>
+  <path d="M 364.8 165 L 364.8 193 L 611.5 193 L 611.5 219" fill="none" stroke="#fb7185" stroke-width="1.6" marker-end="url(#arrow-rose)"/>
+  <g class="dg-edge-label">
+    <rect x="431.1" y="184" width="114" height="18" rx="4" fill="#1e293b" fill-opacity="0.95" stroke="#475569" stroke-width="0.9"/>
+    <text x="488.1" y="196.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="10" font-weight="600" fill="#fb7185" text-anchor="middle">notify via weak_ptr</text>
+  </g>
+  <path d="M 364.8 302 L 364.8 356" fill="none" stroke="#fbbf24" stroke-width="1.6" stroke-dasharray="5,4" marker-end="url(#arrow-amber)"/>
+  <g class="dg-edge-label">
+    <rect x="311.8" y="320" width="106" height="18" rx="4" fill="#1e293b" fill-opacity="0.95" stroke="#475569" stroke-width="0.9"/>
+    <text x="364.8" y="332.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="10" font-weight="600" fill="#fbbf24" text-anchor="middle">cascades cancel()</text>
+  </g>
+  <g class="dg-legend">
+    <rect x="24" y="467" width="792" height="32" rx="8" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+    <line x1="40" y1="483" x2="66" y2="483" stroke="#fb7185" stroke-width="1.8" marker-end="url(#arrow-rose)"/>
+    <text x="74" y="486.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" fill="#cbd5e1">Direct parent-to-child callback notification</text>
+    <line x1="339.1" y1="483" x2="365.1" y2="483" stroke="#fbbf24" stroke-width="1.8" stroke-dasharray="5,3" marker-end="url(#arrow-amber)"/>
+    <text x="373.1" y="486.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" fill="#cbd5e1">Cascaded nested linked-token propagation</text>
+  </g>
+</svg>

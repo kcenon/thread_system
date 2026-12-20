@@ -12,6 +12,8 @@ category: "PERF"
 
 > **SSOT**: This document is the single source of truth for **Baseline Performance Metrics**.
 
+> **Language:** **English** | [한국어](BASELINE.kr.md)
+
 **Document Version**: 2.1
 **Created**: 2025-10-07
 **Updated**: 2026-12-20
