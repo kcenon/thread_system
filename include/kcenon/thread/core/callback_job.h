@@ -16,6 +16,8 @@
 #include <memory>
 #include <optional>
 #include <string>
+#include <type_traits>
+#include <variant>
 #include <vector>
 
 #include "job.h"
@@ -199,20 +201,81 @@ namespace kcenon::thread
 		[[nodiscard]] auto do_work(void) -> common::VoidResult override;
 
 	protected:
-		/**
-		 * @brief Stores the user-defined callback that does not take any parameters.
-		 *
-		 * This callback is only valid if the @c callback_job was constructed via the
-		 * parameterless constructor. If this member is used, @c data_callback_ should be null.
-		 */
-		std::function<common::VoidResult(void)> callback_;
+		using simple_callback_type = std::function<common::VoidResult(void)>;
+		using data_callback_type = std::function<common::VoidResult(const std::vector<uint8_t>&)>;
 
 		/**
-		 * @brief Stores the user-defined callback that takes a @c std::vector<uint8_t>.
-		 *
-		 * This callback is only valid if the @c callback_job was constructed via the
-		 * data-based constructor. If this member is used, @c callback_ should be null.
+		 * @brief Discriminated storage holding at most one callback variant
+		 *        instead of two separate std::function slots.
 		 */
-		std::function<common::VoidResult(const std::vector<uint8_t>&)> data_callback_;
+		std::variant<std::monostate, simple_callback_type, data_callback_type> callback_storage_;
 	};
+
+	/**
+	 * @class inline_callable_job
+	 * @brief Zero-type-erasure job storing a concrete callable inline.
+	 *
+	 * Eliminates std::function wrapper allocations and supports move-only and
+	 * large-capture callables inside a single job heap allocation.
+	 */
+	template <typename Callable>
+	class inline_callable_job final : public job
+	{
+	public:
+		static_assert(std::is_invocable_v<Callable&>,
+		              "inline_callable_job callable must be invocable with no arguments");
+
+		template <typename Fn>
+		explicit inline_callable_job(Fn&& fn, const std::string& name = "callable_job")
+			: job(name)
+			, callable_(std::forward<Fn>(fn))
+		{
+		}
+
+		[[nodiscard]] auto do_work(void) -> common::VoidResult override
+		{
+			using result_t = std::invoke_result_t<Callable&>;
+			if constexpr (std::is_void_v<result_t>)
+			{
+				callable_();
+				return common::ok();
+			}
+			else if constexpr (std::is_same_v<std::decay_t<result_t>, common::VoidResult>)
+			{
+				return callable_();
+			}
+			else if constexpr (std::is_convertible_v<result_t, std::optional<std::string>>)
+			{
+				std::optional<std::string> res = callable_();
+				if (res.has_value())
+				{
+					return common::error_info{
+						static_cast<int>(error_code::job_execution_failed),
+						std::move(*res),
+						"thread_system"
+					};
+				}
+				return common::ok();
+			}
+			else
+			{
+				(void)callable_();
+				return common::ok();
+			}
+		}
+
+	private:
+		Callable callable_;
+	};
+
+	/**
+	 * @brief Factory constructing a single-allocation job wrapping any callable.
+	 */
+	template <typename Fn>
+	[[nodiscard]] inline auto make_callable_job(Fn&& fn, const std::string& name = "callable_job")
+		-> std::unique_ptr<job>
+	{
+		return std::make_unique<inline_callable_job<std::decay_t<Fn>>>(
+			std::forward<Fn>(fn), name);
+	}
 } // namespace kcenon::thread
