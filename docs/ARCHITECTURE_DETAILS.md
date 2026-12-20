@@ -1,8 +1,8 @@
 ---
 doc_id: "THR-ARCH-003b"
 doc_title: "Thread System - Architecture Details"
-doc_version: "1.0.0"
-doc_date: "2026-04-04"
+doc_version: "1.1.0"
+doc_date: "2026-12-20"
 doc_status: "Released"
 project: "thread_system"
 category: "ARCH"
@@ -45,7 +45,7 @@ This diagram shows the interface hierarchy for queue implementations after Phase
 │  │             │      │ (EXTENDED)  │      │   (NEW)     │     │
 │  ├─────────────┤      ├─────────────┤      ├─────────────┤     │
 │  │ exact_size  │      │ lock_free   │      │ auto-tune   │     │
-│  │ ~300K ops/s │      │ ~1.2M ops/s │      │ best-of-both│     │
+│  │ wait-for:yes│      │ 256-slot seg│      │ best-of-both│     │
 │  │ batch: yes  │      │ batch: no   │      │ policy-based│     │
 │  │ blocking:yes│      │ blocking:no │      │ RAII guard  │     │
 │  └─────────────┘      └─────────────┘      └─────────────┘     │
@@ -106,28 +106,27 @@ This diagram shows the interface hierarchy for queue implementations after Phase
 │  └────────────────────────────────────────────────────────────┘ │
 │                                                                  │
 │  ┌────────────────────────────────────────────────────────────┐ │
-│  │ lockfree_job_queue (Michael-Scott + Hazard Pointers)      │ │
+│  │ lockfree_job_queue (Segmented FAAArrayQueue + Hazard Ptrs) │ │
 │  ├────────────────────────────────────────────────────────────┤ │
-│  │  ALGORITHM: Michael-Scott Queue (1996)                    │ │
-│  │  MEMORY: Hazard Pointers (Michael, 2004)                  │ │
+│  │  ALGORITHM: 256-slot Segmented FAAArrayQueue + Cache Perm. │ │
+│  │  MEMORY: Safe Hazard Pointers + 16-way sharded segment_pool│ │
 │  │                                                            │ │
-│  │  ENQUEUE (wait-free)      DEQUEUE (lock-free)            │ │
+│  │  ENQUEUE (lock-free)      DEQUEUE (lock-free)            │ │
 │  │  ┌──────────────────┐     ┌──────────────────┐           │ │
-│  │  │ create node      │     │ get hazard ptr   │           │ │
-│  │  │ CAS tail.next    │     │ read head        │           │ │
-│  │  │ CAS tail pointer │     │ CAS head pointer │           │ │
-│  │  │ no locks!        │     │ retire old node  │           │ │
-│  │  └──────────────────┘     │ return job       │           │ │
-│  │                           └──────────────────┘           │ │
+│  │  │ FAA enqueue_pos  │     │ protect head_seg │           │ │
+│  │  │ CAS empty->job*  │     │ FAA dequeue_pos  │           │ │
+│  │  │ link new seg if  │     │ load/XCHG kTaken │           │ │
+│  │  │  segment full    │     │ retire old seg   │           │ │
+│  │  └──────────────────┘     └──────────────────┘           │ │
 │  │  MEMORY RECLAMATION:                                     │ │
-│  │  • Per-thread hazard list (MAX 4)                        │ │
-│  │  • Global hazard registry                                │ │
-│  │  • Scan all threads before deletion                      │ │
+│  │  • Dual-slot hazard guard + 32-way retired stripes       │ │
+│  │  • Cache-line aligned segment_pool shards (16x)          │ │
+│  │  • Safe reclamation via retire_pinned()                  │ │
 │  │                                                            │ │
-│  │  ✅ 4x faster (71 μs vs 291 μs per op)                    │ │
-│  │  ✅ Production-safe (no TLS bugs)                         │ │
-│  │  ✅ Zero contention overhead                             │ │
-│  │  ⚠️  ~256 bytes per thread                                │ │
+│  │  ✅ ~2.9–3.1x faster than mutex queue at 4T–16T contention │ │
+│  │     (11.20M–12.87M pairs/s, Xeon 6975P-C)                │ │
+│  │  ✅ Production-safe (no TLS bugs, signed size stripes)   │ │
+│  │  ✅ Minimal cache-line bouncing (bit-rotated slots)      │ │
 │  │                                                            │ │
 │  └────────────────────────────────────────────────────────────┘ │
 │                                                                  │

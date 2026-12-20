@@ -29,7 +29,7 @@ Key goals:
 | **Core** | Typed Thread Pool | Priority-based scheduling with job type routing and aging |
 | **Queue** | Adaptive Job Queue | Auto-switches between mutex and lock-free modes |
 | **Queue** | Policy Queue | Configurable sync, overflow, and bounded policies |
-| **Lock-free** | Lock-free Job Queue | Michael-Scott algorithm with hazard pointer reclamation |
+| **Lock-free** | Lock-free Job Queue | 256-slot segmented FAAArrayQueue with hazard pointer reclamation |
 | **Lock-free** | Work Stealing Deque | Chase-Lev deque for work stealing schedulers |
 | **Scheduling** | DAG Scheduler | Dependency graph-based job execution with dag_job_builder |
 | **Scheduling** | Work Stealing | NUMA-aware work stealing across thread pools |
@@ -207,7 +207,7 @@ cd thread_system
 |--------|-----------|-------------|-------------|
 | **Core** | `core/` | thread_pool.h, thread_worker.h, job.h, job_queue.h | Thread pool, workers, jobs, cancellation, hazard pointers, sync primitives |
 | **Queue** | `queue/` | adaptive_job_queue.h, queue_factory.h | Adaptive job queue (auto mutex/lockfree) and factory |
-| **Lock-free** | `lockfree/` | lockfree_job_queue.h, work_stealing_deque.h | Michael-Scott queue, Chase-Lev deque |
+| **Lock-free** | `lockfree/` | lockfree_job_queue.h, work_stealing_deque.h | Segmented MPMC queue, Chase-Lev deque |
 | **DAG** | `dag/` | dag_scheduler.h, dag_job.h, dag_config.h | Dependency graph-based job scheduling |
 | **Stealing** | `stealing/` | work_stealing_pool.h, numa_topology.h | NUMA-aware work stealing scheduler |
 | **Scaling** | `scaling/` | autoscaler.h, autoscaling_policy.h | Dynamic thread pool sizing |

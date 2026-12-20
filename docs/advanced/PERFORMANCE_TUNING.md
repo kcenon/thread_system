@@ -1,8 +1,8 @@
 ---
 doc_id: "THR-PERF-006b"
 doc_title: "Thread System Performance Tuning"
-doc_version: "1.0.0"
-doc_date: "2026-04-04"
+doc_version: "1.1.0"
+doc_date: "2026-12-20"
 doc_status: "Released"
 project: "thread_system"
 category: "PERF"
@@ -463,7 +463,7 @@ pool->start();
 | **CPU-Bound Tasks** | Workers = hardware_concurrency() | 96% efficiency at 8 cores |
 | **I/O-Bound Tasks** | Workers = hardware_concurrency() × 2 | Good overlap of I/O waits |
 | **Mixed Workload** | Workers = hardware_concurrency() × 1.5 | Balanced performance |
-| **Low Latency** | Standard pool, single jobs | ~77ns submission latency |
+| **Low Latency** | Standard pool, single jobs | **0.27–0.35 μs** P50 CI (`ubuntu-24.04`), `BM_EmptyJobSubmission/1` ~241–325 ns |
 | **High Throughput** | Batch processing enabled | Up to 13M jobs/s theoretical |
 | **Priority Scheduling** | Typed pool with 3-4 workers per type | 99.6% type accuracy |
 
@@ -481,17 +481,18 @@ pool->start();
 The Thread System framework provides exceptional performance characteristics with the simplified adaptive architecture:
 
 1. **High Throughput**: 
-   - Standard pool: 1.16M jobs/second (proven in production)
-   - Adaptive queues: Automatic optimization for all scenarios
-   - Typed pools: 1.24M jobs/second with priority specialization
+   - CI pool throughput (`ubuntu-24.04`, post-P0–P3): **3.05M–4.90M jobs/second** (legacy 10-worker v0.2 reference: 1.16M jobs/s)
+   - Segmented lock-free MPMC (`lockfree_job_queue`, Xeon 6975P-C): **11.20M–12.87M pairs/s** at 4T–16T (~2.9–3.1x over `job_queue`)
+   - Adaptive queues (`performance_first`, 4T–16T): **13.08M–14.29M pairs/s** with automatic strategy selection
+   - Typed pools: O(1) indexed aging unregister, fixed `job_types` queues, and bounded burst draining (`kMaxBurst = 8`)
 2. **Low Latency**: 
-   - Standard pool: 77ns scheduling overhead
-   - Adaptive queues: 96-580ns with automatic strategy selection
-   - Consistent performance across varying workloads
+   - CI P50 submission latency: **0.27–0.35 μs** (`-19.6%` to `-36.1%` vs pre-optimization baseline)
+   - 1-worker pool creation: **241–292 ns** (`-61.2%` cumulative in A/B)
+   - Inline zero-type-erasure `submit()` (`typed_future_job`) and single `enqueue_batch()` dispatch
 3. **Excellent Scalability**: 
-   - Standard pool: 96% efficiency at 8 cores
-   - Adaptive queues: Maintain performance under any contention level
-   - Up to **3.46x improvement** under high contention
+   - Up to **~7.4x** cumulative 8-worker throughput gain (`-86.6%` in interleaved A/B)
+   - Adaptive queues: Automatic switching between mutex and 256-slot segmented MPMC modes
+   - Event-driven work-stealing wait (`dequeue_wait_for()`) without idle polling sleeps
 4. **Memory Efficiency**: 
    - Standard pool: <1MB baseline memory usage
    - Dynamic allocation based on actual usage

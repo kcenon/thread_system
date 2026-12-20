@@ -1,8 +1,8 @@
 ---
 doc_id: "THR-QUAL-002"
 doc_title: "Thread System Production Quality"
-doc_version: "1.0.0"
-doc_date: "2026-04-04"
+doc_version: "1.1.0"
+doc_date: "2026-12-20"
 doc_status: "Released"
 project: "thread_system"
 category: "QUAL"
@@ -12,8 +12,8 @@ category: "QUAL"
 
 > **SSOT**: This document is the single source of truth for **Thread System Production Quality**.
 
-**Version**: 0.2.0.0
-**Last Updated**: 2025-11-15
+**Version**: 1.1.0
+**Last Updated**: 2026-12-20
 **Language**: [English] | [한국어](PRODUCTION_QUALITY.kr.md)
 
 ---
@@ -667,34 +667,33 @@ Overall Status: ✅ EXCELLENT
 
 ### Baseline Metrics
 
-**Reference Platform**: Apple M1 @ 3.2GHz, 16GB RAM, macOS Sonoma
+**CI Regression Gate Platform**: `ubuntu-24.04` (5-round interleaved A/B, Mann-Whitney U test); `queue_contention_benchmark` measured on `Intel Xeon 6975P-C`.
 
-For complete performance baselines and regression detection thresholds, see [BASELINE.md](performance/BASELINE.md).
+For complete pre-optimization baselines, P0–P3 deltas, and regression detection thresholds, see [BASELINE.md](performance/BASELINE.md).
 
-#### Key Performance Baselines
+#### Key Performance Baselines (Post-P0–P3)
 
-| Metric | Baseline | Threshold | Current | Status |
-|--------|----------|-----------|---------|--------|
-| **Standard Pool Throughput** | 1.16M jobs/s | ±5% | 1.16M jobs/s | ✅ Within |
-| **Typed Pool Throughput** | 1.24M jobs/s | ±5% | 1.24M jobs/s | ✅ Within |
-| **Job Scheduling Latency (P50)** | 77 ns | ±10% | 80 ns | ✅ Within |
-| **Lock-free Queue Speed** | 71 μs/op | ±5% | 71 μs/op | ✅ Within |
-| **Memory Baseline (8 workers)** | 2.6 MB | +20% | 2.6 MB | ✅ Within |
+| Metric | Reference / Target | Current (Post-P3) | Status |
+|--------|-------------------|-------------------|--------|
+| **CI Pool Throughput (`ubuntu-24.04`)** | 1.54M jobs/s (`3e90a0b4`) | 3.05M–4.90M jobs/s | ✅ +98.3% to +218.5% |
+| **Submission Latency (P50)** | 0.43 μs (`3e90a0b4`) | 0.27–0.35 μs | ✅ -19.6% to -36.1% |
+| **Segmented Lock-free MPMC (16T)** | `mutex_queue` 966.57 ns (`4.15M/s`) | `357.41 ns` (`12.87M pairs/s`) | ✅ ~3.10x over mutex |
+| **Typed Pool Aging Unregister** | O(N) `std::find` | O(1) indexed swap-and-pop | ✅ Verified (10k jobs / 73 ms ASan) |
+| **Memory Baseline (8 workers)** | <3 MB | <3 MB | ✅ Within |
 
 ---
 
 ### Performance Regression Detection
 
 **CI Integration**:
-- Every commit runs benchmark suite
-- Compares against baseline thresholds
-- Alerts on >5% performance regression
-- Tracks historical performance trends
+- Every PR targeting `main` runs 5-round interleaved A/B benchmarking via `performance-regression.yml`
+- Compares medians using Mann-Whitney U test (`>10%` wall-clock with `p < 0.05` or `>2%` deterministic change)
+- Also reports standalone benchmark deltas against [`baseline-reference.json`](../baseline-reference.json) and [BASELINE.md](performance/BASELINE.md)
 
 **Alert Thresholds**:
-- **Critical** (>15% regression): Build fails
-- **Warning** (>5% regression): PR comment added
-- **Info** (<5% variance): Normal fluctuation
+- **Critical** (>10% A/B regression, `p < 0.05`): Requires investigation / fix before merge
+- **Warning** (Noisy CV >15% or >5% standalone cross-hardware variance): Informational check
+- **Info**: Within expected hardware noise
 
 ---
 

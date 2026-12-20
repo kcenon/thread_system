@@ -1,8 +1,8 @@
 ---
 doc_id: "THR-ARCH-009"
 doc_title: "Architecture - Thread System"
-doc_version: "1.0.0"
-doc_date: "2026-04-04"
+doc_version: "1.1.0"
+doc_date: "2026-12-20"
 doc_status: "Released"
 project: "thread_system"
 category: "ARCH"
@@ -18,8 +18,8 @@ category: "ARCH"
 
 The Thread System is a modern C++20 high-performance threading framework designed with modular, interface-based architecture for concurrent applications. Built with zero external dependencies (except standard library), it provides intuitive abstractions and robust implementations that democratize concurrent programming.
 
-**Version:** 0.1.0.0
-**Last Updated:** 2025-10-22
+**Version:** 1.1.0
+**Last Updated:** 2026-12-20
 
 ---
 
@@ -56,9 +56,9 @@ The Thread System is a modern C++20 high-performance threading framework designe
    - Dynamic contention handling
    - Workload-aware scheduling policies
 
-4. **Performance First**: Optimized for production workloads
-   - 1.16M+ jobs/second real-world throughput
-   - Sub-microsecond latency (77ns job scheduling)
+4. **Performance First**: Optimized for P0–P3 high-concurrency workloads
+   - **3.05M–4.90M jobs/second** CI pool throughput (`ubuntu-24.04`, post-P0–P3; +98.3% to +218.5% vs `1.54M` baseline)
+   - **0.27–0.35 μs** P50 submission latency and **11.20M–12.87M pairs/s** segmented lock-free MPMC throughput at 4T–16T
    - Linear scaling up to hardware concurrency
 
 5. **Type Safety**: Comprehensive compile-time guarantees
@@ -299,10 +299,10 @@ public:
 - Thread-safe operations throughout
 
 **Performance**:
-- **Real-world throughput**: 1.16M jobs/second (10 workers)
-- **Job scheduling latency**: 77 nanoseconds average
-- **Linear scaling**: 96% efficiency up to 8 workers
-- **Memory baseline**: < 1MB with mutex-based queues
+- **CI Pool Throughput**: **3.05M–4.90M jobs/second** (`ubuntu-24.04`, post-P0–P3; legacy v0.2 10-worker baseline: 1.16M jobs/s)
+- **Submission Latency (P50)**: **0.27–0.35 μs** (`BM_EmptyJobSubmission/1` 241–325 ns in A/B medians)
+- **Worker Creation (1 worker)**: **241–292 ns** (-61.2% in P0–P3 A/B)
+- **Memory Baseline**: < 1MB with mutex-based queues
 
 ---
 
@@ -701,18 +701,21 @@ public:
 
 ### Benchmarks
 
-**Platform**: Apple M1 (8-core) @ 3.2GHz, 16GB RAM, macOS Sonoma
+**Primary CI Environment (`ubuntu-24.04`, Post-P0–P3 `#819`–`#822`) & Legacy Apple M1 Reference**:
 
-| Metric | Value | Comparison |
-|--------|-------|------------|
-| **Real-world throughput (standard)** | 1.16M jobs/s | Baseline (10 workers) |
-| **Real-world throughput (typed)** | 1.24M jobs/s | +6.9% faster (6 workers) |
-| **Peak throughput** | 13.0M jobs/s | Theoretical max (empty jobs) |
-| **Job scheduling latency (P50)** | 77 ns | 15.7x lower than alternatives |
-| **Job queue (mutex-based)** | 96 ns | Thread-safe operation |
-| **Worker scaling efficiency (8 workers)** | 96% | Near-linear scaling |
-| **Memory baseline** | < 1MB | With mutex-based queues |
-| **Thread creation overhead** | 24.5 μs | Measured on M1 |
+| Metric | Value | Comparison / Environment |
+|--------|-------|--------------------------|
+| **CI Pool Throughput (`ubuntu-24.04`)** | 3.05M–4.90M jobs/s | +98.3% to +218.5% vs `1.54M` baseline |
+| **CI Submission Latency (P50)** | 0.27–0.35 μs | Down from `0.43 μs` baseline (-19.6% to -36.1%) |
+| **Segmented Lock-free MPMC (4T–16T)** | 11.20M–12.87M pairs/s | ~2.9–3.1x faster than `job_queue` (`Intel Xeon 6975P-C`) |
+| **Adaptive Lock-free Mode (4T–16T)** | 13.08M–14.29M pairs/s | ~3.5–4.5x over mutex mode (`Intel Xeon 6975P-C`) |
+| **8-Worker Batch Throughput A/B Gain** | Up to -86.6% (`7.45x`) | Cumulative P0–P3 (`BM_JobThroughput/8/0`) |
+| **Legacy Throughput (standard, v0.2)** | 1.16M jobs/s | Historical 10-worker Apple M1 baseline |
+| **Legacy Throughput (typed, v0.2)** | 1.24M jobs/s | +6.9% vs v0.2 standard (6 workers) |
+| **Worker Scaling Efficiency (8 workers)** | 96% | Apple M1 reference near-linear scaling |
+| **Memory Baseline** | < 1MB | With mutex-based queues |
+
+For full A/B methodology and per-phase deltas, see [`../BENCHMARKS.md`](../BENCHMARKS.md) and [`../performance/BASELINE.md`](../performance/BASELINE.md).
 
 ### Optimization Techniques
 

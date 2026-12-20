@@ -1,8 +1,8 @@
 ---
 doc_id: "THR-ARCH-002"
 doc_title: "thread_system Architecture"
-doc_version: "1.0.0"
-doc_date: "2026-04-04"
+doc_version: "1.1.0"
+doc_date: "2026-12-20"
 doc_status: "Released"
 project: "thread_system"
 category: "ARCH"
@@ -149,10 +149,10 @@ thread_system
 - Priority-based task execution
 - Future/Promise pattern
 
-**Performance**:
-- Throughput: 1.2M ops/sec
-- Latency: 0.8 μs
-- Scalability: Near-linear up to 16 cores
+**Performance (`ubuntu-24.04` CI Post-P0–P3)**:
+- Throughput: 3.05M–4.90M jobs/sec (`gbench_thread_pool`, up from 1.54M jobs/s baseline); segmented lock-free MPMC 11.20M–12.87M pairs/s at 4–16 threads
+- Latency (P50): 0.27–0.35 μs submission latency (`BM_EmptyJobSubmission/1`: 241–325 ns in 5-round A/B medians)
+- Scalability: Near-linear scaling up to hardware concurrency (see [BENCHMARKS.md](BENCHMARKS.md) and [BASELINE.md](performance/BASELINE.md))
 
 ---
 
