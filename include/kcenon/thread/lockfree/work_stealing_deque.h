@@ -308,6 +308,33 @@ public:
     }
 
     /**
+     * @brief Steal up to half of the deque (bounded by @p max_count) into @p out.
+     * @param out Destination vector appended to without reallocating when reserved
+     * @param max_count Upper bound on items to steal
+     * @return Number of elements stolen and appended to @p out
+     */
+    auto steal_batch_into(std::vector<T>& out, std::size_t max_count) -> std::size_t {
+        if (max_count == 0) {
+            return 0;
+        }
+        const auto current_size = size();
+        if (current_size == 0) {
+            return 0;
+        }
+        const auto limit = std::min(max_count, std::max<std::size_t>(1, current_size / 2));
+        std::size_t stolen = 0;
+        for (std::size_t i = 0; i < limit; ++i) {
+            auto item = steal();
+            if (!item) {
+                break;
+            }
+            out.push_back(*item);
+            ++stolen;
+        }
+        return stolen;
+    }
+
+    /**
      * @brief Check if the deque appears empty
      * @return true if the deque appears empty, false otherwise
      *

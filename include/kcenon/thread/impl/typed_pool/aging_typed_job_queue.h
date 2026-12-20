@@ -20,8 +20,10 @@
 #include <kcenon/thread/policies/bound_policies.h>
 #include <kcenon/thread/utils/span.h>
 
+#include <array>
 #include <thread>
 #include <atomic>
+#include <type_traits>
 #include <vector>
 #include <mutex>
 #include <shared_mutex>
@@ -335,7 +337,12 @@ namespace kcenon::thread
 		std::condition_variable aging_cv_;
 		mutable std::mutex aging_mutex_;
 
-		// Type-based job storage using policy_queue for each type
+		// Fixed-size O(1) queue table for standard job_types enum; avoids queues_mutex_
+		static constexpr bool kUseFixedQueues = std::is_same_v<job_type, job_types>;
+		std::array<std::unique_ptr<queue_type>, job_detail::job_type_count> fast_queues_{};
+		std::atomic<bool> has_fallback_queues_{false};
+
+		// Fallback type-based job storage for custom job_type or out-of-range values
 		std::unordered_map<job_type, std::unique_ptr<queue_type>> job_queues_;
 		mutable std::shared_mutex queues_mutex_;
 
