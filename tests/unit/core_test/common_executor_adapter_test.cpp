@@ -16,6 +16,7 @@
 
 #include <atomic>
 #include <chrono>
+#include <cstddef>
 #include <future>
 #include <memory>
 #include <thread>
@@ -30,10 +31,35 @@ using namespace std::chrono_literals;
 
 class ExecutorAdapterTest : public ::testing::Test {
 protected:
+	static constexpr std::size_t kWorkerCount = 2;
+
+	bool wait_for_active_workers(std::size_t expected,
+	                             std::chrono::milliseconds timeout = 5000ms) const {
+		if (!pool_) {
+			return expected == 0;
+		}
+		const auto deadline = std::chrono::steady_clock::now() + timeout;
+		int spin = 0;
+		while (pool_->get_active_worker_count() != expected) {
+			if (std::chrono::steady_clock::now() >= deadline) {
+				return false;
+			}
+			if (spin < 16) {
+				++spin;
+				std::this_thread::yield();
+			} else {
+				std::this_thread::sleep_for(1ms);
+			}
+		}
+		return true;
+	}
+
 	void SetUp() override {
 		pool_ = thread_pool_builder("adapter_test")
-			.with_workers(2)
+			.with_workers(kWorkerCount)
 			.build_and_start();
+		ASSERT_TRUE(wait_for_active_workers(kWorkerCount))
+			<< "Timed out waiting for " << kWorkerCount << " active workers";
 		adapter_ = std::make_shared<adapters::thread_pool_executor_adapter>(pool_);
 	}
 
@@ -153,6 +179,7 @@ TEST_F(ExecutorAdapterTest, ExecuteFailingJobReportsError) {
 // =============================================================================
 
 TEST_F(ExecutorAdapterTest, WorkerCountMatchesPool) {
+	EXPECT_EQ(adapter_->worker_count(), kWorkerCount);
 	EXPECT_EQ(adapter_->worker_count(), pool_->get_active_worker_count());
 }
 
