@@ -49,14 +49,16 @@ cmake -B build -G Ninja -DBUILD_WITH_COMMON_SYSTEM=ON && cmake --build build
 ```
 
 Key CMake options:
-- `BUILD_WITH_COMMON_SYSTEM` (ON) — Required common_system integration
-- `BUILD_TESTS` (ON) — Unit tests (Google Test 1.17.0)
+- `BUILD_WITH_COMMON_SYSTEM` / `KCENON_WITH_COMMON_SYSTEM` (ON) — Required `common_system` integration
+- `BUILD_TESTING` (ON via CTest/presets) — Unit tests (Google Test 1.17.0)
+- `THREAD_BUILD_INTEGRATION_TESTS` (ON) — Integration tests
 - `THREAD_ENABLE_WORK_STEALING` (OFF) — NUMA-aware work stealing
 - `THREAD_BUILD_MODULES` (OFF) — C++20 modules (CMake 3.28+)
+- `KCENON_WITH_LOGGER_SYSTEM` (OFF) — Deprecated optional `logger_system` integration
 
 Presets: `default`, `debug`, `release`, `core-debug`, `core-release`, `asan`, `tsan`, `ubsan`, `ci`, `vcpkg`
 
-Targets: one static library, `thread_system`. `thread_base`, `thread_pool`, `typed_thread_pool`, `utilities` and `interfaces` are aliases of it.
+Targets: static library `thread_system` (exported as `thread_system::thread_system`), with aliases `utilities`, `thread_base`, `interfaces`, `thread_pool`, `typed_thread_pool`, `lockfree`, and `service_container`.
 
 CI: Multi-platform (Ubuntu GCC/Clang, macOS, Windows MSVC), coverage, static analysis,
 sanitizers, stress tests, benchmarks, Valgrind (Linux), CVE scan.
@@ -66,8 +68,8 @@ sanitizers, stress tests, benchmarks, Valgrind (Linux), CVE scan.
 - **Thread pool** — Workers enqueued via `enqueue_batch()`, lifecycle: `start()` -> `submit()` / `enqueue()` -> `stop()`
 - **Queue strategies** — 2 public types: `adaptive_job_queue` (auto mutex/lockfree), `job_queue` (mutex FIFO)
 - **Priority scheduling** — `typed_thread_pool` with `job_types` enum routing and priority aging
-- **Hazard pointers** — Thread-local hazard arrays (4 slots), automatic reclamation, used by lockfree queue
-- **Lock-free queue** — Michael-Scott algorithm with hazard pointer memory reclamation
+- **Hazard pointers** — `safe_hazard_pointer` (2 slots per thread-local record, `seq_cst` protect/validate/scan contract, 32-way retired stripes)
+- **Lock-free queue** — 256-slot cache-line-permuted segmented FAAArrayQueue + 16-way sharded `segment_pool` (`detail::lockfree_job_queue`, `#822`) with Safe Hazard Pointer memory reclamation
 - **DAG scheduling** — Dependency graph-based job execution with `dag_job_builder`
 - **Results** — Public APIs return `common::Result<T>` / `common::VoidResult`; the `thread::result<T>` / `thread::result_void` wrappers were removed
 
@@ -90,7 +92,7 @@ sanitizers, stress tests, benchmarks, Valgrind (Linux), CVE scan.
 
 ## Known Constraints
 
-- C++20 required; **higher compiler baseline**: GCC 13+, Clang 17+, MSVC 2022+ (due to `std::format`)
+- C++20 required; **higher compiler baseline**: GCC 13+, Clang 17+, MSVC 19.30+ (2022+), AppleClang 12+ with `std::format` support
 - C++20 modules experimental (CMake 3.28+, Clang 16+/GCC 14+)
 - ARMv7 and RISC-V untested; UWP/Xbox unsupported
 - Legacy `thread::result<T>` / `thread::result_void` / `thread::error` were removed; use `common::Result<T>` / `common::VoidResult` / `common::error_info`

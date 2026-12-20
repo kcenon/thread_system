@@ -22,36 +22,35 @@ Welcome to the comprehensive documentation for the Thread System framework. This
 |---|---|
 | Get started quickly | [User Guide](USER_GUIDE.md) |
 | Build on different platforms | [Build Guide](../guides/BUILD_GUIDE.md) |
-| Understand the system architecture | [Architecture](ARCHITECTURE.md) |
+| Understand the system architecture | [Architecture](../ARCHITECTURE.md) |
 | Learn about performance | [Performance Guide](PERFORMANCE.md) |
 | See coding patterns and best practices | [Patterns Guide](PATTERNS.md) |
-| Find specific API documentation | [API Reference](API_REFERENCE.md) |
-| Get help with common issues | [FAQ](FAQ.md) |
+| Find specific API documentation | [API Reference](../API_REFERENCE.md) |
+| Get help with common issues | [FAQ](../guides/FAQ.md) |
 
 ## 👥 Documentation by Role
 
 ### For Users
 - **[User Guide](USER_GUIDE.md)** - How to use Thread System in your projects
 - **[Build Guide](../guides/BUILD_GUIDE.md)** - Platform-specific build instructions  
-- **[FAQ](FAQ.md)** - Common questions and solutions
+- **[FAQ](../guides/FAQ.md)** - Common questions and solutions
 - **[Migration Guide](MIGRATION.md)** - Upgrading from previous versions
 
 ### For Developers
-- **[API Reference](API_REFERENCE.md)** - Complete API documentation with interfaces
-- **[Architecture](ARCHITECTURE.md)** - System design and component relationships
+- **[API Reference](../API_REFERENCE.md)** - Complete API documentation with interfaces
+- **[Architecture](../ARCHITECTURE.md)** - System design and component relationships
 - **[Patterns Guide](PATTERNS.md)** - Best practices, patterns, and troubleshooting
 - **[Performance Guide](PERFORMANCE.md)** - Benchmarks and optimization strategies
 - **[Quality Guide](QUALITY.md)** - Testing, coverage, and static analysis
 
 ### For Contributors
 - **[Contributing Guide](../../CONTRIBUTING.md)** - How to contribute to the project
-<!-- TODO: target file does not exist -->
-- **[Design Improvements](DESIGN_IMPROVEMENTS.md)** - Recent architectural enhancements
+- **[Architecture Details](../ARCHITECTURE_DETAILS.md)** - Component and queue deep-dives
 - **[Quality Guide](QUALITY.md)** - Code quality standards and testing
 
 ### For System Integrators
-- **[Architecture](ARCHITECTURE.md)** - Ecosystem overview and inter-project relationships
-- **[Dependency Guides](../guides/)** - Dependency management and compatibility
+- **[Architecture](../ARCHITECTURE.md)** - Ecosystem overview and inter-project relationships
+- **[Dependency Guides](../guides/DEPENDENCY_COMPATIBILITY_MATRIX.md)** - Dependency management and compatibility
 - **[Migration Guide](MIGRATION.md)** - Integration and upgrade strategies
 
 ## 📚 Documentation Categories
@@ -59,20 +58,19 @@ Welcome to the comprehensive documentation for the Thread System framework. This
 ### Core Documentation
 - [User Guide](USER_GUIDE.md) - Getting started and basic usage
 - [Build Guide](../guides/BUILD_GUIDE.md) - Cross-platform build instructions
-- [API Reference](API_REFERENCE.md) - Complete API documentation
-- [Architecture](ARCHITECTURE.md) - System design and modular architecture
+- [API Reference](../API_REFERENCE.md) - Complete API documentation
+- [Architecture](../ARCHITECTURE.md) - System design and modular architecture
 
 ### Advanced Topics
 - [Performance Guide](PERFORMANCE.md) - Benchmarks, tuning, and optimization
 - [Patterns Guide](PATTERNS.md) - Best practices and troubleshooting
-<!-- TODO: target file does not exist -->
-- [Design Improvements](DESIGN_IMPROVEMENTS.md) - Recent architectural enhancements
+- [Architecture Details](../ARCHITECTURE_DETAILS.md) - Segmented MPMC, hazard pointers, and cancellation
 - [Migration Guide](MIGRATION.md) - Upgrading and migration strategies
 
 ### Project Information
 - [Quality Guide](QUALITY.md) - Testing, coverage, sanitizers, and benchmarks
 - [Contributing Guide](../../CONTRIBUTING.md) - Development workflow and standards
-- [FAQ](FAQ.md) - Frequently asked questions
+- [FAQ](../guides/FAQ.md) - Frequently asked questions
 
 ### Reference Guides
 - [Dependency Compatibility Matrix](../guides/DEPENDENCY_COMPATIBILITY_MATRIX.md)
@@ -88,16 +86,16 @@ Start with the [User Guide](USER_GUIDE.md) for basic concepts and examples.
 Check the [Build Guide](../guides/BUILD_GUIDE.md) for platform-specific instructions and troubleshooting.
 
 **Looking for specific functions?**
-Use the [API Reference](API_REFERENCE.md) for detailed class and interface documentation.
+Use the [API Reference](../API_REFERENCE.md) for detailed class and interface documentation.
 
 **Need to understand how it works?**
-The [Architecture](ARCHITECTURE.md) document explains the modular design and component relationships.
+The [Architecture](../ARCHITECTURE.md) document explains the modular design and component relationships.
 
 **Want to optimize performance?**
 Read the [Performance Guide](PERFORMANCE.md) for benchmarks and optimization strategies.
 
 **Encountering problems?**
-Check the [FAQ](FAQ.md) first, then refer to the troubleshooting sections in [Patterns Guide](PATTERNS.md).
+Check the [FAQ](../guides/FAQ.md) first, then refer to the troubleshooting sections in [Patterns Guide](PATTERNS.md).
 
 **Contributing to the project?**
 Start with [Contributing Guide](../../CONTRIBUTING.md) for development setup and workflow.

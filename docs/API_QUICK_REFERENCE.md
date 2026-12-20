@@ -1,3 +1,13 @@
+---
+doc_id: "THR-API-007"
+doc_title: "API Quick Reference"
+doc_version: "1.0.0"
+doc_date: "2026-12-20"
+doc_status: "Released"
+project: "thread_system"
+category: "API"
+---
+
 # API Quick Reference -- thread_system
 
 Cheat-sheet for the most common `thread_system` APIs.

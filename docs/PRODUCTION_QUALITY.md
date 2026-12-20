@@ -980,7 +980,7 @@ The build jobs continue after test failures (ci.yml:243, 248, 259-264), so a suc
 - [Feature Documentation](FEATURES.md)
 - [Performance Benchmarks](BENCHMARKS.md)
 - [Performance Baseline](performance/BASELINE.md)
-- [Architecture Guide](advanced/ARCHITECTURE.md)
+- [Architecture Guide](ARCHITECTURE.md)
 
 ---
 

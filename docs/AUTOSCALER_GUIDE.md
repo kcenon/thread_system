@@ -64,34 +64,11 @@ The autoscaling subsystem provides automatic thread pool worker management drive
 
 The autoscaler runs a background thread that continuously cycles through five phases:
 
-```
-┌─────────────────────────────────────────────────────────────┐
-│                    Autoscaler Loop                           │
-│                                                             │
-│  ┌─────────────┐    ┌─────────────┐    ┌─────────────┐     │
-│  │ 1. Collect  │───>│ 2. Aggregate│───>│ 3. Make     │     │
-│  │    Metrics  │    │    Samples  │    │    Decision │     │
-│  └─────────────┘    └─────────────┘    └─────────────┘     │
-│         │                                    │              │
-│         │                                    v              │
-│         │                         ┌─────────────────┐       │
-│         │                         │ 4. Check        │       │
-│         │                         │    Cooldown     │       │
-│         │                         └─────────────────┘       │
-│         │                                    │              │
-│         │                                    v              │
-│         │                         ┌─────────────────┐       │
-│         │                         │ 5. Execute      │       │
-│         │                         │    Scale        │       │
-│         │                         └─────────────────┘       │
-│         │                                    │              │
-│         v                                    │              │
-│  ┌─────────────┐                             │              │
-│  │   Sleep     │<────────────────────────────┘              │
-│  │  Interval   │                                            │
-│  └─────────────┘                                            │
-└─────────────────────────────────────────────────────────────┘
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/diagrams/autoscaler-state-machine-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="./assets/diagrams/autoscaler-state-machine.svg">
+  <img src="./assets/diagrams/autoscaler-state-machine.svg" alt="Autoscaler monitor loop state machine">
+</picture>
 
 | Phase | Description |
 |-------|-------------|

@@ -1,8 +1,8 @@
 ---
 doc_id: "THR-API-001"
 doc_title: "thread_system API 레퍼런스"
-doc_version: "1.0.0"
-doc_date: "2026-04-04"
+doc_version: "2.0.0"
+doc_date: "2026-12-20"
 doc_status: "Released"
 project: "thread_system"
 category: "API"
@@ -12,19 +12,26 @@ category: "API"
 
 > **SSOT**: This document is the single source of truth for **thread_system API 레퍼런스**.
 
-> **버전**: 3.1.0
-> **최종 업데이트**: 2025-01-09
-> **언어**: [English](API_REFERENCE.md) | [한국어]
+> **버전**: 2.0.0
+> **최종 업데이트**: 2026-12-20
+> **언어**: [English](API_REFERENCE.md) | **한국어**
 
 ## 목차
 
 1. [네임스페이스](#네임스페이스)
 2. [thread_pool (권장)](#thread_pool-권장)
 3. [typed_thread_pool](#typed_thread_pool)
-4. [Concurrent 큐](#concurrent-큐)
-5. [동기화 프리미티브](#동기화-프리미티브)
-6. [NUMA 토폴로지](#numa-토폴로지)
-7. [작업 훔치기 유틸리티](#작업-훔치기-유틸리티)
+4. [Queue Factory](#queue-factory)
+5. [Concurrent 큐](#concurrent-큐)
+6. [동기화 프리미티브](#동기화-프리미티브)
+7. [성능 비교](#성능-비교)
+8. [사용 예시](#사용-예시)
+9. [Diagnostics API](#diagnostics-api)
+10. [마이그레이션 가이드](#마이그레이션-가이드)
+11. [DAG Scheduler](#dag-scheduler)
+12. [작업 훔치기 덱 (Work-Stealing Deque)](#작업-훔치기-덱-work-stealing-deque)
+13. [NUMA 토폴로지](#numa-토폴로지)
+14. [작업 훔치기 유틸리티](#작업-훔치기-유틸리티)
 
 ---
 
@@ -36,11 +43,14 @@ thread_system의 모든 공개 API는 이 네임스페이스에 포함됩니다.
 
 **포함 항목**:
 - `thread_pool` - 태스크 기반 스레드 풀
-- `typed_thread_pool_t` - 타입 안전 스레드 풀
-- `concurrent_queue<T>` - 스레드 안전 MPMC 큐
-- `lockfree_job_queue` - Lock-free 작업 큐
-- `adaptive_job_queue` - 적응형 작업 큐
-- 동기화 프리미티브
+- `typed_thread_pool_t` - 타입 안전 우선순위 스레드 풀
+- `job_queue` - 정확한 `size()` 및 선택적 `max_size`를 지원하는 뮤텍스 FIFO 작업 큐
+- `adaptive_job_queue` - 정책 기반 적응형 큐 (뮤텍스 / 락프리 모드 전환)
+- `queue_factory` - 표준/적응형/요구사항 기반 큐 팩토리
+- `detail::lockfree_job_queue` - 내부 256슬롯 캐시라인 치환 세그먼트 FAAArrayQueue MPMC (`#822`)
+- `detail::concurrent_queue<T>` - 내부 세밀한 잠금 기반 범용 MPMC 큐
+- `dag_scheduler` - 의존성 인식 DAG 태스크 스케줄러
+- 동기화 및 회수 프리미티브 (`safe_hazard_pointer`, `cancellation_token`, `sync_primitives`)
 
 ---
 
@@ -212,6 +222,71 @@ void stop();
 | 처리량 | 980K ops/sec | 타입 안전 |
 | 지연시간 (p50) | 1.0 μs | 큐 오버헤드 |
 | 메모리 오버헤드 | +10% vs 일반 | 타입 메타데이터 |
+
+---
+
+## Queue Factory
+
+### queue_factory
+
+**헤더**: `#include <kcenon/thread/queue/queue_factory.h>`
+
+**설명**: 요구사항에 따라 큐 인스턴스를 생성하는 팩토리 유틸리티
+
+**주요 기능**:
+- 표준, 락프리, 적응형 큐 생성 편의 메서드
+- 요구사항 기반 큐 자동 선택
+- 환경 최적화 자동 선택
+- 컴파일 타임 큐 타입 선택자
+
+#### 사용 예시
+
+```cpp
+#include <kcenon/thread/queue/queue_factory.h>
+
+using namespace kcenon::thread;
+
+// 편의 팩토리 메서드
+auto standard = queue_factory::create_standard_queue();   // job_queue
+auto lockfree = queue_factory::create_lockfree_queue();   // lockfree_job_queue
+auto adaptive = queue_factory::create_adaptive_queue();   // adaptive_job_queue
+
+// 요구사항 기반 생성
+queue_factory::requirements reqs;
+reqs.need_exact_size = true;    // 정확한 size() 필요
+reqs.need_blocking_wait = true; // 블로킹 dequeue 필요
+auto queue = queue_factory::create_for_requirements(reqs);
+// 정확도 요구로 인해 job_queue 반환
+
+// 환경 최적화 생성
+auto optimal = queue_factory::create_optimal();
+
+// 컴파일 타임 타입 선택
+accurate_queue_t accurate;   // job_queue
+fast_queue_t fast;           // lockfree_job_queue
+balanced_queue_t balanced;   // adaptive_job_queue
+```
+
+#### 핵심 메서드
+
+```cpp
+static auto create_standard_queue() -> std::shared_ptr<job_queue>;
+static auto create_lockfree_queue() -> std::unique_ptr<lockfree_job_queue>;
+static auto create_adaptive_queue(policy p = policy::balanced)
+    -> std::unique_ptr<adaptive_job_queue>;
+
+static auto create_for_requirements(const requirements& reqs)
+    -> std::unique_ptr<scheduler_interface>;
+static auto create_optimal() -> std::unique_ptr<scheduler_interface>;
+```
+
+#### 타입 별칭
+
+| 별칭 | 대상 타입 | 사용 사례 |
+|------|-----------|-----------|
+| `accurate_queue_t` | `job_queue` | 정확도 우선 |
+| `fast_queue_t` | `lockfree_job_queue` | 성능 우선 |
+| `balanced_queue_t` | `adaptive_job_queue` | 균형 / 적응형 |
 
 ---
 
@@ -539,6 +614,110 @@ int main() {
 }
 ```
 
+### 적응형 락프리 큐
+
+```cpp
+#include <kcenon/thread/queue/adaptive_job_queue.h>
+
+using namespace kcenon::thread;
+
+int main() {
+    // 내부 256슬롯 세그먼트 FAAArrayQueue (detail::lockfree_job_queue) 사용
+    adaptive_job_queue queue(adaptive_job_queue::policy::performance_first);
+
+    queue.enqueue(std::make_unique<callback_job>([] {
+        return common::ok();
+    }));
+
+    if (auto res = queue.dequeue(); res.is_ok()) {
+        (void)res.value()->do_work();
+    }
+
+    return 0;
+}
+```
+
+---
+
+## Diagnostics API
+
+### 개요
+
+**헤더**: `#include <kcenon/thread/diagnostics.h>`
+
+**설명**: 스레드 풀 모니터링, 헬스 체크 및 이벤트 추적을 위한 진단 API
+
+**주요 기능**:
+- 스레드 덤프 생성
+- 작업 검사 및 추적
+- 병목 현상 감지
+- 헬스 체크 통합 (Kubernetes, Prometheus 호환)
+- 리스너 기반 이벤트 추적
+
+### 빠른 시작
+
+```cpp
+#include <kcenon/thread/thread_pool.h>
+#include <kcenon/thread/diagnostics.h>
+
+using namespace kcenon::thread;
+using namespace kcenon::thread::diagnostics;
+
+auto pool = std::make_shared<thread_pool>("MyPool");
+pool->start();
+
+auto& diag = pool->diagnostics();
+
+auto health = diag.health_check();
+if (!health.is_operational()) {
+    std::cerr << health.to_json() << std::endl;
+}
+
+std::cout << diag.format_thread_dump() << std::endl;
+
+auto report = diag.detect_bottlenecks();
+if (report.has_bottleneck) {
+    std::cerr << report.to_string() << std::endl;
+}
+```
+
+#### 헬스 상태
+
+| 상태 | HTTP 코드 | 설명 |
+|------|-----------|------|
+| `healthy` | 200 | 모든 컴포넌트 정상 작동 |
+| `degraded` | 200 | 작동 중이나 용량 감소 |
+| `unhealthy` | 503 | 작동 불가 |
+| `unknown` | 503 | 상태를 확인할 수 없음 |
+
+#### 병목 유형
+
+| 유형 | 설명 |
+|------|------|
+| `queue_full` | 큐 용량 포화 |
+| `slow_consumer` | 워커 처리 속도 부족 |
+| `worker_starvation` | 워커 수 부족 |
+| `lock_contention` | 높은 뮤텍스 대기 시간 |
+| `uneven_distribution` | 작업 불균등 분배 |
+| `memory_pressure` | 과도한 메모리 사용 |
+
+### 내보내기 형식 및 오버헤드
+
+```cpp
+std::cout << pool->diagnostics().to_json() << std::endl;
+std::cout << pool->diagnostics().to_string() << std::endl;
+std::cout << pool->diagnostics().to_prometheus() << std::endl;
+```
+
+| 연산 | 오버헤드 | 비고 |
+|------|----------|------|
+| `health_check()` | ~15 μs | 전체 헬스 평가 |
+| `is_healthy()` | ~50 ns | 빠른 상태 확인 |
+| `detect_bottlenecks()` | ~3 μs | 전체 병목 분석 |
+| `dump_thread_states()` | ~5 μs | O(n) 워커 수 비례 |
+| 이벤트 기록 (활성화) | ~250 ns | 이벤트당 |
+| 이벤트 기록 (비활성화) | ~12 ns | 무시 가능한 수준 |
+
 ---
 
 ## 마이그레이션 가이드
@@ -566,6 +745,64 @@ thread::result<int> result = ...;
 // v3.0 - common system Result
 common::Result<int> result = ...;
 ```
+
+---
+
+## DAG Scheduler
+
+### 개요
+
+**헤더**: `#include <kcenon/thread/dag/dag_scheduler.h>`
+
+**설명**: 의존성 관리를 갖춘 DAG 기반 작업 스케줄링
+
+`dag_scheduler`는 의존성이 있는 작업들을 정의하고 위상 순서에 따라 의존성이 충족된 작업을 병렬로 실행합니다.
+
+### dag_job & dag_job_builder
+
+**헤더**: `#include <kcenon/thread/dag/dag_job.h>`, `#include <kcenon/thread/dag/dag_job_builder.h>`
+
+| 타입 | 설명 |
+|------|------|
+| `job_id` | `std::uint64_t` 고유 식별자 |
+| `INVALID_JOB_ID` | 유효하지 않은 작업 ID 상수 (0) |
+| `dag_job_state` | 작업 상태: `pending`, `ready`, `running`, `completed`, `failed`, `cancelled`, `skipped` |
+
+```cpp
+#include <kcenon/thread/dag/dag_scheduler.h>
+#include <kcenon/thread/dag/dag_job_builder.h>
+
+using namespace kcenon::thread;
+
+dag_scheduler scheduler(pool);
+
+auto job_a = scheduler.add_job(
+    dag_job_builder("job_a")
+        .work([]() -> common::VoidResult { return common::ok(); })
+        .build()
+);
+
+auto job_b = scheduler.add_job(
+    dag_job_builder("job_b")
+        .depends_on(job_a)
+        .work([]() -> common::VoidResult { return common::ok(); })
+        .build()
+);
+
+auto future = scheduler.execute_all();
+auto result = future.get();
+```
+
+#### dag_job_builder 주요 메서드
+
+| 메서드 | 설명 |
+|--------|------|
+| `work(callable)` | 작업 함수 설정 (`common::VoidResult` 반환) |
+| `work_with_result<T>(callable)` | 반환 타입 `T`가 있는 작업 함수 설정 |
+| `depends_on(job_id)` / `depends_on({ids...})` | 선행 의존성 추가 |
+| `on_failure(callable)` | 실패 시 폴백 함수 설정 |
+| `is_valid()` / `get_validation_error()` | 빌더 설정 검증 |
+| `build()` / `reset()` | `dag_job` 생성 (자동 초기화되어 재사용 가능) |
 
 ---
 
@@ -924,6 +1161,69 @@ int main() {
 | `get_preferred_victims()` | O(n log n) | 친화도 정렬 |
 | 메모리 사용량 | O(n²) | 상삼각 행렬 |
 
+### NUMA 인식 Work Stealer
+
+**헤더**: `#include <kcenon/thread/stealing/numa_work_stealer.h>`
+
+`numa_work_stealer`는 향상된 희생자 선택 정책, 배치 스틸링, 종합 통계를 갖춘 NUMA 인식 작업 훔치기를 제공합니다.
+
+#### enhanced_steal_policy
+
+```cpp
+enum class enhanced_steal_policy : std::uint8_t {
+    random,           // 무작위 희생자 선택 (기준)
+    round_robin,      // 순차적 희생자 선택 (결정적)
+    adaptive,         // 큐 크기 기반 선택 (불균등 부하)
+    numa_aware,       // 동일 NUMA 노드 워커 우선
+    locality_aware,   // 최근 협력 이력이 있는 워커 우선
+    hierarchical      // NUMA 노드 우선, 노드 내 무작위
+};
+```
+
+#### enhanced_work_stealing_config & work_stealing_stats
+
+```cpp
+struct enhanced_work_stealing_config {
+    bool enabled = false;
+    enhanced_steal_policy policy = enhanced_steal_policy::adaptive;
+    bool numa_aware = false;
+    double numa_penalty_factor = 2.0;
+    bool prefer_same_node = true;
+    std::size_t min_steal_batch = 1;
+    std::size_t max_steal_batch = 4;
+    bool adaptive_batch_size = true;
+    steal_backoff_strategy backoff_strategy = steal_backoff_strategy::exponential;
+    std::chrono::microseconds initial_backoff{50};
+    std::chrono::microseconds max_backoff{1000};
+    bool track_locality = false;
+    bool collect_statistics = false;
+
+    static auto numa_optimized() -> enhanced_work_stealing_config;
+    static auto locality_optimized() -> enhanced_work_stealing_config;
+    static auto batch_optimized() -> enhanced_work_stealing_config;
+    static auto hierarchical_numa() -> enhanced_work_stealing_config;
+};
+```
+
+#### numa_work_stealer
+
+```cpp
+#include <kcenon/thread/stealing/numa_work_stealer.h>
+#include <kcenon/thread/lockfree/work_stealing_deque.h>
+
+using namespace kcenon::thread;
+
+auto config = enhanced_work_stealing_config::numa_optimized();
+numa_work_stealer stealer(4, deque_accessor, cpu_accessor, config);
+
+if (auto* stolen = stealer.steal_for(0)) {
+    // 단일 작업 처리
+}
+
+auto batch = stealer.steal_batch_for(0, 4);
+auto stats = stealer.get_stats_snapshot();
+```
+
 ---
 
 ## 참고사항
@@ -933,10 +1233,12 @@ int main() {
 - **thread_pool**: 스레드 안전 (모든 메서드)
 - **typed_thread_pool_t**: 스레드 안전 (모든 메서드)
 - **concurrent_queue<T>**: 스레드 안전 (다중 프로듀서/컨슈머)
-- **lockfree_job_queue**: 스레드 안전 (다중 프로듀서/컨슈머)
+- **lockfree_job_queue**: 스레드 안전 (다중 프로듀서/컨슈머, 256슬롯 세그먼트 MPMC)
 - **job_queue**: 스레드 안전 (뮤텍스 기반)
 - **adaptive_job_queue**: 스레드 안전 (다중 프로듀서/컨슈머)
 - **numa_topology**: 스레드 안전 (생성 후 불변)
+- **numa_work_stealer**: 스레드 안전 (원자적 연산 사용)
+- **work_stealing_stats**: 스레드 안전 (relaxed ordering 원자적 카운터)
 - **work_affinity_tracker**: 스레드 안전 (원자적 연산)
 - **backoff_calculator**: 인스턴스별 스레드 안전 (각 워커가 별도 인스턴스 사용)
 
@@ -944,14 +1246,14 @@ int main() {
 
 - **일반 태스크 처리**: `thread_pool` 사용 (권장)
 - **우선순위 기반 스케줄링**: `typed_thread_pool_t` 사용
-- **고처리량 큐**: `lockfree_job_queue` 사용
-- **범용 타입 큐**: `concurrent_queue<T>` 사용
+- **고처리량 큐**: `detail::lockfree_job_queue` 또는 `adaptive_job_queue(policy::performance_first)` 사용
+- **범용 타입 큐**: `detail::concurrent_queue<T>` 사용
 - **가변 부하**: `adaptive_job_queue` 사용
 - **안전한 메모리 회수**: `safe_hazard_pointer` 또는 `atomic_shared_ptr` 사용
 
 ---
 
 **작성일**: 2025-11-21
-**업데이트**: 2025-01-09
-**버전**: 3.1.0
+**업데이트**: 2026-12-20
+**버전**: 2.0.0
 **관리자**: kcenon@naver.com

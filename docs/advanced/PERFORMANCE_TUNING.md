@@ -1,5 +1,5 @@
 ---
-doc_id: "THR-PERF-006b"
+doc_id: "THR-PERF-009"
 doc_title: "Thread System Performance Tuning"
 doc_version: "1.1.0"
 doc_date: "2026-12-20"

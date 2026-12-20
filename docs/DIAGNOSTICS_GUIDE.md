@@ -1,5 +1,5 @@
 ---
-doc_id: "THR-GUID-002a"
+doc_id: "THR-GUID-032"
 doc_title: "Diagnostics Guide"
 doc_version: "1.0.0"
 doc_date: "2026-04-04"

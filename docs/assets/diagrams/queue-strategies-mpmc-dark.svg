@@ -1,0 +1,113 @@
+<svg xmlns="http://www.w3.org/2000/svg" viewBox="0 0 840 507" width="840" height="507" role="img" aria-label="Queue Implementation Strategies &amp; Segmented MPMC">
+  <title>Queue Implementation Strategies &amp; Segmented MPMC</title>
+  <defs>
+    <filter id="shadow" x="-4%" y="-4%" width="108%" height="114%">
+      <feDropShadow dx="0" dy="1.5" stdDeviation="2" flood-color="#000000" flood-opacity="0.40"/>
+    </filter>
+    <marker id="arrow-indigo" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#818cf8"/>
+    </marker>
+    <marker id="arrow-blue" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#60a5fa"/>
+    </marker>
+    <marker id="arrow-teal" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#2dd4bf"/>
+    </marker>
+    <marker id="arrow-amber" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#fbbf24"/>
+    </marker>
+    <marker id="arrow-emerald" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#34d399"/>
+    </marker>
+    <marker id="arrow-purple" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#c084fc"/>
+    </marker>
+    <marker id="arrow-rose" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#fb7185"/>
+    </marker>
+    <marker id="arrow-slate" viewBox="0 0 10 10" refX="8.5" refY="5" markerWidth="6.5" markerHeight="6.5" orient="auto-start-reverse">
+      <path d="M 0 1.5 L 9 5 L 0 8.5 z" fill="#94a3b8"/>
+    </marker>
+  </defs>
+  <rect width="840" height="507" rx="12" fill="#0f172a" stroke="#334155" stroke-width="1"/>
+  <text x="24" y="34" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="16" font-weight="700" fill="#f8fafc">Queue Implementation Strategies &amp; Segmented MPMC</text>
+  <text x="24" y="54" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12" fill="#94a3b8">Public queue types (job_queue, adaptive_job_queue) and P3 segmented FAAArrayQueue (#822)</text>
+  <g class="dg-pill">
+    <rect x="727.4" y="20" width="88.6" height="20" rx="10" fill="#0f172a" stroke="#60a5fa" stroke-width="1"/>
+    <text x="771.7" y="33.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="10" font-weight="600" fill="#dbeafe" text-anchor="middle">2 Public APIs</text>
+  </g>
+  <g class="dg-pill">
+    <rect x="658.6" y="20" width="60.8" height="20" rx="10" fill="#0f172a" stroke="#fbbf24" stroke-width="1"/>
+    <text x="689.0" y="33.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="10" font-weight="600" fill="#fef3c7" text-anchor="middle">PR #822</text>
+  </g>
+  <line x1="24" y1="66" x2="816" y2="66" stroke="#334155" stroke-width="1"/>
+  <g class="dg-container">
+    <rect x="24" y="78" width="792" height="149.5" rx="10" fill="#172554" stroke="#60a5fa" stroke-width="1.5" filter="url(#shadow)"/>
+    <path d="M34,78 h772 a10,10 0 0 1 10,10 v18 h-792 v-18 a10,10 0 0 1 10,-10 z" fill="#1e3a8a" opacity="0.90"/>
+    <line x1="24" y1="106" x2="816" y2="106" stroke="#60a5fa" stroke-width="0.8" opacity="0.45"/>
+    <text x="38" y="96.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" fill="#dbeafe">Public Queue Surface (include/kcenon/thread/)</text>
+  </g>
+  <g class="dg-card">
+    <rect x="38" y="116" width="376" height="97.5" rx="10" fill="#042f2e" stroke="#2dd4bf" stroke-width="1.5" filter="url(#shadow)"/>
+    <path d="M48,116 h356 a10,10 0 0 1 10,10 v18 h-376 v-18 a10,10 0 0 1 10,-10 z" fill="#115e59" opacity="0.90"/>
+    <line x1="38" y1="144" x2="414" y2="144" stroke="#2dd4bf" stroke-width="0.8" opacity="0.45"/>
+    <text x="52" y="134.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" fill="#ccfbf1">job_queue (Standard Mutex FIFO)</text>
+    <text x="52" y="160" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">mutex + condition_variable wait</text>
+    <text x="52" y="176.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">Exact size(), batch ops, max_size</text>
+    <text x="52" y="193" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">1T peak: 66.78M/s (Xeon 6975P-C)</text>
+  </g>
+  <g class="dg-card">
+    <rect x="426" y="116" width="376" height="97.5" rx="10" fill="#172554" stroke="#60a5fa" stroke-width="1.5" filter="url(#shadow)"/>
+    <path d="M436,116 h356 a10,10 0 0 1 10,10 v18 h-376 v-18 a10,10 0 0 1 10,-10 z" fill="#1e3a8a" opacity="0.90"/>
+    <line x1="426" y1="144" x2="802" y2="144" stroke="#60a5fa" stroke-width="0.8" opacity="0.45"/>
+    <text x="440" y="134.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" fill="#dbeafe">adaptive_job_queue (Auto-Switching)</text>
+    <text x="440" y="160" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">accuracy_first / performance_first / balanced</text>
+    <text x="440" y="176.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">RAII require_accuracy() guard</text>
+    <text x="440" y="193" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">4T-16T perf: 13.08M-14.29M pairs/s</text>
+  </g>
+  <path d="M 420 227.5 L 420 243.5" fill="none" stroke="#94a3b8" stroke-width="1.6" marker-end="url(#arrow-slate)"/>
+  <g class="dg-container">
+    <rect x="24" y="245.5" width="792" height="149.5" rx="10" fill="#271a03" stroke="#fbbf24" stroke-width="1.5" filter="url(#shadow)"/>
+    <path d="M34,245.5 h772 a10,10 0 0 1 10,10 v18 h-792 v-18 a10,10 0 0 1 10,-10 z" fill="#78350f" opacity="0.90"/>
+    <line x1="24" y1="273.5" x2="816" y2="273.5" stroke="#fbbf24" stroke-width="0.8" opacity="0.45"/>
+    <text x="38" y="264" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" fill="#fef3c7">Internal Lock-Free Engine: detail::lockfree_job_queue (256-Slot Segmented FAAArrayQueue)</text>
+  </g>
+  <g class="dg-card">
+    <rect x="38" y="283.5" width="246.7" height="97.5" rx="10" fill="#271a03" stroke="#fbbf24" stroke-width="1.5" filter="url(#shadow)"/>
+    <path d="M48,283.5 h226.7 a10,10 0 0 1 10,10 v18 h-246.7 v-18 a10,10 0 0 1 10,-10 z" fill="#78350f" opacity="0.90"/>
+    <line x1="38" y1="311.5" x2="284.7" y2="311.5" stroke="#fbbf24" stroke-width="0.8" opacity="0.45"/>
+    <text x="52" y="302" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" fill="#fef3c7">Enqueue (FAA + CAS)</text>
+    <text x="52" y="327.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">FAA tail-&gt;enqueue_pos</text>
+    <text x="52" y="344" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">Cache-permuted slot_index(idx)</text>
+    <text x="52" y="360.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">CAS kEmpty -&gt; job* (retry budget)</text>
+  </g>
+  <g class="dg-card">
+    <rect x="296.7" y="283.5" width="246.7" height="97.5" rx="10" fill="#271a03" stroke="#fbbf24" stroke-width="1.5" filter="url(#shadow)"/>
+    <path d="M306.7,283.5 h226.7 a10,10 0 0 1 10,10 v18 h-246.7 v-18 a10,10 0 0 1 10,-10 z" fill="#78350f" opacity="0.90"/>
+    <line x1="296.7" y1="311.5" x2="543.3" y2="311.5" stroke="#fbbf24" stroke-width="0.8" opacity="0.45"/>
+    <text x="310.7" y="302" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" fill="#fef3c7">Dequeue (FAA + XCHG)</text>
+    <text x="310.7" y="327.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">Protect head_segment via HP</text>
+    <text x="310.7" y="344" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">FAA head-&gt;dequeue_pos</text>
+    <text x="310.7" y="360.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">Load or XCHG kTaken; advance seg</text>
+  </g>
+  <g class="dg-card">
+    <rect x="555.3" y="283.5" width="246.7" height="97.5" rx="10" fill="#022c22" stroke="#34d399" stroke-width="1.5" filter="url(#shadow)"/>
+    <path d="M565.3,283.5 h226.7 a10,10 0 0 1 10,10 v18 h-246.7 v-18 a10,10 0 0 1 10,-10 z" fill="#065f46" opacity="0.90"/>
+    <line x1="555.3" y1="311.5" x2="802" y2="311.5" stroke="#34d399" stroke-width="0.8" opacity="0.45"/>
+    <text x="569.3" y="302" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="12.5" font-weight="700" fill="#d1fae5">Memory &amp; Counters</text>
+    <text x="569.3" y="327.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">16-way sharded segment_pool</text>
+    <text x="569.3" y="344" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">safe_hazard_pointer retire_pinned()</text>
+    <text x="569.3" y="360.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#e2e8f0">4T-16T: 11.20M-12.87M pairs/s</text>
+  </g>
+  <g class="dg-note">
+    <rect x="24" y="409" width="792" height="36" rx="8" fill="#1e293b" stroke="#94a3b8" stroke-width="1" stroke-dasharray="4,3"/>
+    <text x="38" y="427" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="11" fill="#cbd5e1">thread_pool workers run on job_queue (condition_variable blocking); adaptive_job_queue is used standalone or via queue_factory.</text>
+  </g>
+  <g class="dg-legend">
+    <rect x="24" y="459" width="792" height="32" rx="8" fill="#1e293b" stroke="#334155" stroke-width="1"/>
+    <line x1="40" y1="475" x2="66" y2="475" stroke="#60a5fa" stroke-width="1.8" marker-end="url(#arrow-blue)"/>
+    <text x="74" y="478.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" fill="#cbd5e1">Public API selection / delegation</text>
+    <rect x="278.1" y="469" width="22" height="12" rx="3" fill="#271a03" stroke="#fbbf24" stroke-width="1.3" stroke-dasharray="4,2"/>
+    <text x="310.1" y="478.5" font-family="Inter, -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif" font-size="10.5" fill="#cbd5e1">Internal detail::lockfree_job_queue mechanics</text>
+  </g>
+</svg>

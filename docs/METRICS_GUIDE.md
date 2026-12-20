@@ -1,5 +1,5 @@
 ---
-doc_id: "THR-GUID-002b"
+doc_id: "THR-GUID-033"
 doc_title: "Metrics Guide"
 doc_version: "1.0.0"
 doc_date: "2026-04-04"

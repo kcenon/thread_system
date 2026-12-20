@@ -23,12 +23,16 @@ This FAQ addresses common questions about the thread_system, covering thread poo
 ## Table of Contents
 
 1. [General Questions](#general-questions)
-<!-- TODO: sections below are listed in TOC but corresponding headings do not exist in this document -->
-2. [Thread Pool Basics](#thread-pool-basics)
-3. [Job Scheduling](#job-scheduling)
-4. [Synchronization](#synchronization)
-5. [Performance](#performance)
-6. [Integration](#integration)
+   - [1. What is the thread_system?](#1-what-is-the-thread_system)
+   - [2. How do I create a thread pool?](#2-how-do-i-create-a-thread-pool)
+   - [3. How do I submit jobs?](#3-how-do-i-submit-jobs)
+   - [4. How do I handle priorities?](#4-how-do-i-handle-priorities)
+   - [5. What is the performance?](#5-what-is-the-performance)
+   - [6. Is it thread-safe?](#6-is-it-thread-safe)
+   - [7. How do I wait for completion?](#7-how-do-i-wait-for-completion)
+   - [8. How do I shutdown a pool?](#8-how-do-i-shutdown-a-pool)
+   - [9. Can I integrate with monitoring_system?](#9-can-i-integrate-with-monitoring_system)
+   - [10. Where can I find more information?](#10-where-can-i-find-more-information)
 
 ---
 

@@ -1,7 +1,7 @@
 ---
 doc_id: "THR-ARCH-002"
 doc_title: "thread_system Architecture"
-doc_version: "1.1.0"
+doc_version: "2.0.0"
 doc_date: "2026-12-20"
 doc_status: "Released"
 project: "thread_system"
@@ -55,62 +55,55 @@ thread_system is a modern C++ thread management library designed for high-perfor
 
 ```
 thread_system/
-├── core/                  # Core logic
-│   ├── thread_base.h      # Base thread abstraction
-│   ├── thread_pool.h      # Task-based thread pool
-│   └── typed_thread_pool.h # Type-safe thread pool
-├── interfaces/            # Public interfaces
-│   └── i_executor.h       # Executor interface
-├── queues/                # Concurrent queues
-│   ├── mpmc_queue.h       # Multi-Producer Multi-Consumer
-│   ├── spsc_queue.h       # Single-Producer Single-Consumer
-│   └── adaptive_queue.h   # Adaptive queue
-├── sync/                  # Synchronization primitives
-│   ├── spinlock.h
-│   ├── rw_lock.h
-│   └── hazard_pointer.h
-├── services/              # Service infrastructure
-│   ├── service_registry.h
-│   └── service_base.h
-├── adapters/              # Integration adapters
-│   ├── common_executor_adapter.h  # IExecutor adapter
-│   └── logger_system_adapter.h    # ILogger adapter
-├── dag/                   # DAG scheduling
-│   ├── dag_job.h          # Job with dependencies
-│   ├── dag_job_builder.h  # Fluent builder
-│   ├── dag_scheduler.h    # DAG executor
-│   └── dag_config.h       # Configuration
-├── stealing/              # NUMA-aware work stealing
-│   ├── numa_topology.h    # NUMA detection
-│   ├── numa_work_stealer.h # NUMA-aware stealer
-│   ├── enhanced_work_stealing_config.h
-│   ├── enhanced_steal_policy.h
-│   ├── work_stealing_stats.h
-│   ├── work_affinity_tracker.h
-│   └── steal_backoff_strategy.h
-├── scaling/               # Autoscaling
-│   ├── autoscaler.h       # Scaling orchestrator
-│   ├── autoscaling_policy.h # Policy configuration
-│   └── scaling_metrics.h  # Metrics and decisions
-├── diagnostics/           # Observability
-│   ├── thread_pool_diagnostics.h # Main diagnostics API
-│   ├── health_status.h    # Health checks
-│   ├── bottleneck_report.h # Bottleneck detection
-│   ├── execution_event.h  # Event tracing
-│   ├── job_info.h         # Job metadata
-│   └── thread_info.h      # Worker metadata
-└── utilities/             # Utilities
-    └── job_traits.h
+├── include/kcenon/thread/          # Public & internal headers
+│   ├── thread_pool.h               # Umbrella header for standard thread_pool
+│   ├── typed_thread_pool.h         # Umbrella header for typed_thread_pool
+│   ├── forward.h                   # Forward declarations
+│   ├── core/                       # thread_base, thread_pool, job, job_queue,
+│   │                               # safe_hazard_pointer, cancellation_token,
+│   │                               # sync_primitives, service_registry
+│   ├── queue/                      # adaptive_job_queue, queue_factory
+│   ├── lockfree/                   # lockfree_job_queue (internal segmented MPMC),
+│   │                               # work_stealing_deque
+│   ├── concurrent/                 # detail::concurrent_queue
+│   ├── interfaces/                 # scheduler_interface, queue_capabilities_interface,
+│   │                               # thread_context, service_container
+│   ├── adapters/                   # common_executor_adapter, job_queue_adapter
+│   ├── dag/                        # dag_job, dag_job_builder, dag_scheduler, dag_config
+│   ├── stealing/                   # numa_topology, numa_work_stealer, backoff, affinity
+│   ├── scaling/                    # autoscaler, autoscaling_policy, scaling_metrics
+│   ├── diagnostics/                # thread_pool_diagnostics, health_status, bottleneck
+│   ├── metrics/                    # enhanced_metrics, latency_histogram, counters
+│   ├── policies/                   # sync/bound/overflow policies, policy_queue
+│   ├── pool_policies/              # autoscaling, circuit_breaker, work_stealing policies
+│   ├── resilience/                 # protected_job
+│   ├── di/                         # common::di service_registration
+│   ├── concepts/                   # C++20 thread domain concepts
+│   └── utils/                      # convert_string, span, formatter, when_helpers
+└── src/                            # Compiled library & C++20 modules
+    ├── core/                       # job_queue, thread_base, cancellation, hazard_pointer
+    ├── impl/                       # thread_pool, thread_worker, typed_pool implementations
+    ├── lockfree/                   # 256-slot segmented FAAArrayQueue + segment_pool
+    ├── queue/                      # adaptive_job_queue, queue_factory
+    ├── dag/                        # DAG scheduler implementation
+    ├── stealing/                   # NUMA topology & work stealer implementation
+    ├── scaling/                    # Autoscaler background monitor
+    ├── diagnostics/                # Diagnostics & bottleneck detector
+    ├── metrics/                    # Histogram & sliding-window backends
+    ├── pool_policies/              # Pool policy adapters
+    ├── resilience/                 # protected_job implementation
+    ├── modules/                    # Optional C++20 module units (thread/core/queue.cppm)
+    └── utils/                      # String conversion helpers
 ```
 
 ### Dependency Diagram
 
 ```
-thread_system
+thread_system (Tier 1)
     │
-    ├─ common_system (Result<T>, IExecutor)
-    │
-    └─ C++ Standard Library (thread, mutex, atomic)
+    ├─ common_system (Tier 0: Result<T>, VoidResult, IExecutor, service_container)
+    ├─ simdutf 5.2.5 (Unicode transcoding)
+    └─ C++20 Standard Library (std::format, jthread, atomic, condition_variable)
 ```
 
 ---
@@ -177,23 +170,23 @@ thread_system
 
 ### 4. Queue Implementations
 
-#### mpmc_queue (Multi-Producer Multi-Consumer)
+#### `job_queue` (Standard Mutex FIFO)
 
-**Algorithm**: Lock-free ring buffer
-**Performance**: 2.1M ops/sec
-**Use Cases**: High-throughput task queues
+**Algorithm**: Mutex-guarded `std::deque` with `condition_variable` wait and optional `max_size` bound
+**Characteristics**: Exact `size()`, atomic `empty()`, batch enqueue/dequeue (`dequeue_batch_into`), and `dequeue_wait_for()`
+**Use Cases**: `thread_pool` worker execution, bounded backpressure, and low-contention workloads (66.78M pairs/s at 1T on Xeon 6975P-C)
 
-#### spsc_queue (Single-Producer Single-Consumer)
+#### `detail::lockfree_job_queue` (Internal Segmented MPMC)
 
-**Algorithm**: Lock-free circular buffer
-**Performance**: 3.5M ops/sec
-**Use Cases**: Pipelines, log buffers
+**Algorithm**: 256-slot cache-line-permuted segmented FAAArrayQueue + 16-way sharded `segment_pool` + Safe Hazard Pointers (`#822`)
+**Performance**: 20.00M pairs/s (1T) and 11.20M–12.87M pairs/s (4T–16T, Intel Xeon 6975P-C)
+**Use Cases**: High-contention lock-free MPMC backing store used internally by `adaptive_job_queue`
 
-#### adaptive_queue
+#### `adaptive_job_queue` (Recommended Public Standalone Queue)
 
-**Algorithm**: Dynamic resizing queue
-**Performance**: 1.5M ops/sec
-**Use Cases**: Variable load systems
+**Algorithm**: Policy-driven dynamic switching (`accuracy_first`, `performance_first`, `balanced`, `manual`) with RAII `require_accuracy()` guard
+**Performance**: 13.08M–14.29M pairs/s in `performance_first` mode (4T–16T, Intel Xeon 6975P-C)
+**Use Cases**: Variable-load workloads requiring automatic transition between exact mutex tracking and high-contention lock-free throughput
 
 ---
 
@@ -321,15 +314,11 @@ Worker Thread Pool
 
 ### Task Lifecycle
 
-```mermaid
-stateDiagram-v2
-    [*] --> Queued: enqueue()
-    Queued --> Running: worker picks
-    Running --> Completed: success
-    Running --> Failed: exception
-    Completed --> [*]
-    Failed --> [*]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/diagrams/task-lifecycle-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="./assets/diagrams/task-lifecycle.svg">
+  <img src="./assets/diagrams/task-lifecycle.svg" alt="thread_system task lifecycle state machine">
+</picture>
 
 ---
 
@@ -344,8 +333,8 @@ class thread_pool {
     // Only handles thread pool management
 };
 
-class mpmc_queue {
-    // Only handles concurrent queue management
+class adaptive_job_queue {
+    // Only handles concurrent adaptive queue management
 };
 ```
 
@@ -375,11 +364,10 @@ class thread_pool_executor_adapter : public common::interfaces::IExecutor {
 
 **Implementation**:
 ```cpp
-// Safe memory reuse with hazard pointers
-template <typename T>
-class hazard_pointer {
-    std::atomic<T*> ptr;
-    // ABA problem prevention
+// Safe memory reuse with Safe Hazard Pointers (seq_cst protect/validate/scan)
+class safe_hazard_pointer_record {
+    std::array<std::atomic<void*>, 2> hazard_pointers_;
+    // ABA prevention and deferred segment_pool reclamation
 };
 ```
 
@@ -477,27 +465,20 @@ struct alignas(64) WorkerThread {
 
 ## Ecosystem Dependencies
 
-thread_system sits at **Tier 1** in the kcenon ecosystem, providing core threading primitives.
+`thread_system` sits at **Tier 1** in the 14-repository kcenon ecosystem, providing core threading primitives, DAG scheduling, and lock-free MPMC queues on top of `common_system` (Tier 0).
 
-```mermaid
-graph TD
-    A[common_system] --> B[thread_system]
-    A --> C[container_system]
-    B --> D[logger_system]
-    B --> E[monitoring_system]
-    D --> F[database_system]
-    E --> F
-    F --> G[network_system]
-    G --> H[pacs_system]
-
-    style B fill:#f9f,stroke:#333,stroke-width:3px
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/diagrams/ecosystem-self-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="./assets/diagrams/ecosystem-self.svg">
+  <img src="./assets/diagrams/ecosystem-self.svg" alt="kcenon 14-repository ecosystem topology highlighting thread_system">
+</picture>
 
 > **Ecosystem reference**:
-> [common_system](https://github.com/kcenon/common_system) — Tier 0: IExecutor interface, Result&lt;T&gt;
-> [logger_system](https://github.com/kcenon/logger_system) — Tier 2: Async logging (consumer)
-> [monitoring_system](https://github.com/kcenon/monitoring_system) — Tier 3: Metrics collection (consumer)
-> [network_system](https://github.com/kcenon/network_system) — Tier 4: Transport layer (consumer)
+> [common_system](https://github.com/kcenon/common_system) — Tier 0: `IExecutor` interface, `Result<T>`
+> [logger_system](https://github.com/kcenon/logger_system) — Tier 2: Async logging (optional `thread_system`)
+> [monitoring_system](https://github.com/kcenon/monitoring_system) — Tier 3: Metrics collection (requires `thread_system`)
+> [network_system](https://github.com/kcenon/network_system) — Tier 4: Zero-Asio transport layer (requires `thread_system`)
+> [ECOSYSTEM.md](ECOSYSTEM.md) — Full 14-repository dependency table
 
 ---
 
@@ -509,6 +490,6 @@ graph TD
 
 ---
 
-**Date**: 2026-02-08
-**Version**: 1.0.0
+**Date**: 2026-12-20
+**Version**: 2.0.0
 **Author**: kcenon@naver.com

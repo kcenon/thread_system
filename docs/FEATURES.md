@@ -1397,7 +1397,7 @@ Choose the right features for your use case:
 
 **See Also**:
 - [Performance Benchmarks](BENCHMARKS.md)
-- [Architecture Guide](advanced/ARCHITECTURE.md)
+- [Architecture Guide](ARCHITECTURE.md)
 - [API Reference](API_REFERENCE.md)
 - [User Guide](advanced/USER_GUIDE.md)
 
