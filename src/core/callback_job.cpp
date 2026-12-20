@@ -23,244 +23,151 @@
 
 namespace kcenon::thread
 {
-	/**
-	 * @brief Constructs a callback job with legacy error-returning callback.
-	 * 
-	 * Implementation details:
-	 * - Adapts legacy std::optional<std::string> error format to modern result_void
-	 * - Wraps the provided callback in a lambda that performs error conversion
-	 * - Sets data_callback_ to nullptr since this is not a data-based callback
-	 * - Inherits job name from base job class for identification
-	 * 
-	 * Error Conversion:
-	 * - std::nullopt (no error) -> successful result_void
-	 * - std::string (error message) -> error with job_execution_failed code
-	 * 
-	 * Performance Considerations:
-	 * - Single lambda capture by value (efficient for small callbacks)
-	 * - No dynamic allocation for callback storage
-	 * - Minimal overhead during execution
-	 * 
-	 * @param callback Legacy callback function returning optional error string
-	 * @param name Descriptive name for this job (for debugging/logging)
-	 */
+	namespace
+	{
+		using simple_fn = std::function<common::VoidResult(void)>;
+		using data_fn = std::function<common::VoidResult(const std::vector<uint8_t>&)>;
+
+		template <typename LegacyFn>
+		auto make_simple_variant(LegacyFn&& cb) -> simple_fn
+		{
+			if (!cb)
+			{
+				return {};
+			}
+			return [fn = std::forward<LegacyFn>(cb)]() -> common::VoidResult {
+				auto result = fn();
+				if (result.has_value())
+				{
+					return common::error_info{
+						static_cast<int>(error_code::job_execution_failed),
+						std::move(result.value()),
+						"thread_system"
+					};
+				}
+				return common::ok();
+			};
+		}
+
+		template <typename LegacyDataFn>
+		auto make_data_variant(LegacyDataFn&& cb) -> data_fn
+		{
+			if (!cb)
+			{
+				return {};
+			}
+			return [fn = std::forward<LegacyDataFn>(cb)](const std::vector<uint8_t>& callback_data)
+				-> common::VoidResult {
+				auto result = fn(callback_data);
+				if (result.has_value())
+				{
+					return common::error_info{
+						static_cast<int>(error_code::job_execution_failed),
+						std::move(result.value()),
+						"thread_system"
+					};
+				}
+				return common::ok();
+			};
+		}
+	} // namespace
+
 	callback_job::callback_job(const std::function<std::optional<std::string>(void)>& callback,
 							   const std::string& name)
-		: job(name), callback_([callback](void) -> common::VoidResult {
-			// Call the original callback and convert error format
-			auto result = callback();
-			if (result.has_value()) {
-				// Error occurred: convert string to error object
-				return common::error_info{static_cast<int>(error_code::job_execution_failed), result.value(), "thread_system"};
-			}
-			// Success: return empty result
-			return common::ok();
-		}), data_callback_(nullptr)
+		: job(name)
+		, callback_storage_(make_simple_variant(callback))
 	{
 	}
 
 	callback_job::callback_job(std::function<std::optional<std::string>(void)>&& callback,
 							   const std::string& name)
-		: job(name), callback_([cb = std::move(callback)](void) -> common::VoidResult {
-			auto result = cb();
-			if (result.has_value()) {
-				return common::error_info{static_cast<int>(error_code::job_execution_failed), result.value(), "thread_system"};
-			}
-			return common::ok();
-		}), data_callback_(nullptr)
+		: job(name)
+		, callback_storage_(make_simple_variant(std::move(callback)))
 	{
 	}
 
-	/**
-	 * @brief Constructs a callback job with modern result_void-returning callback.
-	 * 
-	 * Implementation details:
-	 * - Direct storage of modern callback without error conversion
-	 * - More efficient than legacy version (no wrapper lambda)
-	 * - Sets data_callback_ to nullptr since this is not a data-based callback
-	 * - Preferred constructor for new code due to better error handling
-	 * 
-	 * Modern Error Handling:
-	 * - Uses result_void type with rich error information
-	 * - Supports error codes and detailed error messages
-	 * - Better composability with other result-based APIs
-	 * 
-	 * @param callback Modern callback function returning result_void
-	 * @param name Descriptive name for this job (for debugging/logging)
-	 */
 	callback_job::callback_job(
 		const std::function<common::VoidResult(void)>& callback,
 		const std::string& name)
-		: job(name), callback_(callback), data_callback_(nullptr)
+		: job(name)
+		, callback_storage_(std::in_place_type<simple_callback_type>, callback)
 	{
 	}
 
 	callback_job::callback_job(
 		std::function<common::VoidResult(void)>&& callback,
 		const std::string& name)
-		: job(name), callback_(std::move(callback)), data_callback_(nullptr)
+		: job(name)
+		, callback_storage_(std::in_place_type<simple_callback_type>, std::move(callback))
 	{
 	}
 
-	/**
-	 * @brief Constructs a data-based callback job with legacy error handling.
-	 * 
-	 * Implementation details:
-	 * - Stores binary data in base job class for later processing
-	 * - Adapts legacy data callback to modern error handling
-	 * - Sets regular callback_ to nullptr since this uses data processing
-	 * - Wraps data callback in lambda for error format conversion
-	 * 
-	 * Data Processing:
-	 * - Binary data is passed to callback during execution
-	 * - Useful for jobs that need to process files, network data, etc.
-	 * - Data is stored efficiently in the job object
-	 * 
-	 * Error Conversion:
-	 * - Same conversion logic as parameterless legacy callback
-	 * - Maintains backward compatibility with existing code
-	 * 
-	 * @param data_callback Legacy data-processing callback
-	 * @param data Binary data to be processed by the callback
-	 * @param name Descriptive name for this job
-	 */
 	callback_job::callback_job(
 		const std::function<std::optional<std::string>(const std::vector<uint8_t>&)>& data_callback,
 		const std::vector<uint8_t>& data, const std::string& name)
-		: job(data, name), callback_(nullptr), data_callback_([data_callback](const std::vector<uint8_t>& callback_data) -> common::VoidResult {
-			// Call the original data callback with provided data
-			auto result = data_callback(callback_data);
-			if (result.has_value()) {
-				// Error occurred: convert string to error object
-				return common::error_info{static_cast<int>(error_code::job_execution_failed), result.value(), "thread_system"};
-			}
-			// Success: return empty result
-			return common::ok();
-		})
+		: job(data, name)
+		, callback_storage_(make_data_variant(data_callback))
 	{
 	}
 
 	callback_job::callback_job(
 		std::function<std::optional<std::string>(const std::vector<uint8_t>&)>&& data_callback,
 		const std::vector<uint8_t>& data, const std::string& name)
-		: job(data, name), callback_(nullptr), data_callback_([cb = std::move(data_callback)](const std::vector<uint8_t>& callback_data) -> common::VoidResult {
-			auto result = cb(callback_data);
-			if (result.has_value()) {
-				return common::error_info{static_cast<int>(error_code::job_execution_failed), result.value(), "thread_system"};
-			}
-			return common::ok();
-		})
+		: job(data, name)
+		, callback_storage_(make_data_variant(std::move(data_callback)))
 	{
 	}
 
 	callback_job::callback_job(
 		std::function<std::optional<std::string>(const std::vector<uint8_t>&)>&& data_callback,
 		std::vector<uint8_t>&& data, const std::string& name)
-		: job(std::move(data), name), callback_(nullptr), data_callback_([cb = std::move(data_callback)](const std::vector<uint8_t>& callback_data) -> common::VoidResult {
-			auto result = cb(callback_data);
-			if (result.has_value()) {
-				return common::error_info{static_cast<int>(error_code::job_execution_failed), result.value(), "thread_system"};
-			}
-			return common::ok();
-		})
+		: job(std::move(data), name)
+		, callback_storage_(make_data_variant(std::move(data_callback)))
 	{
 	}
 
-	/**
-	 * @brief Constructs a data-based callback job with modern error handling.
-	 * 
-	 * Implementation details:
-	 * - Direct storage of modern data callback without conversion
-	 * - Most efficient option for data-processing jobs
-	 * - Sets regular callback_ to nullptr since this uses data processing
-	 * - Preferred constructor for new data-processing code
-	 * 
-	 * Data Handling:
-	 * - Efficiently stores data in base job class
-	 * - Data is passed by const reference during execution
-	 * - Supports large data sets without excessive copying
-	 * 
-	 * @param data_callback Modern data-processing callback
-	 * @param data Binary data to be processed by the callback
-	 * @param name Descriptive name for this job
-	 */
 	callback_job::callback_job(
 		const std::function<common::VoidResult(const std::vector<uint8_t>&)>& data_callback,
 		const std::vector<uint8_t>& data, const std::string& name)
-		: job(data, name), callback_(nullptr), data_callback_(data_callback)
+		: job(data, name)
+		, callback_storage_(std::in_place_type<data_callback_type>, data_callback)
 	{
 	}
 
 	callback_job::callback_job(
 		std::function<common::VoidResult(const std::vector<uint8_t>&)>&& data_callback,
 		const std::vector<uint8_t>& data, const std::string& name)
-		: job(data, name), callback_(nullptr), data_callback_(std::move(data_callback))
+		: job(data, name)
+		, callback_storage_(std::in_place_type<data_callback_type>, std::move(data_callback))
 	{
 	}
 
 	callback_job::callback_job(
 		std::function<common::VoidResult(const std::vector<uint8_t>&)>&& data_callback,
 		std::vector<uint8_t>&& data, const std::string& name)
-		: job(std::move(data), name), callback_(nullptr), data_callback_(std::move(data_callback))
+		: job(std::move(data), name)
+		, callback_storage_(std::in_place_type<data_callback_type>, std::move(data_callback))
 	{
 	}
 
-	/**
-	 * @brief Destroys the callback job.
-	 * 
-	 * Implementation details:
-	 * - std::function destructors handle callback cleanup automatically
-	 * - No manual cleanup required due to RAII design
-	 * - Base job destructor handles data cleanup if present
-	 */
 	callback_job::~callback_job(void) {}
 
-	/**
-	 * @brief Executes the callback job by calling the appropriate callback function.
-	 * 
-	 * Implementation details:
-	 * - Uses priority-based callback selection for optimal performance
-	 * - Data callbacks take precedence over regular callbacks
-	 * - Falls back to base class implementation if no callbacks are set
-	 * - Provides consistent error handling across all callback types
-	 * 
-	 * Execution Priority:
-	 * 1. Data callback (if data_callback_ is set)
-	 * 2. Regular callback (if callback_ is set)
-	 * 3. Base class do_work() (fallback for empty job)
-	 * 
-	 * Performance Considerations:
-	 * - Minimal overhead for callback selection (simple pointer checks)
-	 * - Direct function call without additional abstraction layers
-	 * - No dynamic dispatch - compile-time type safety
-	 * 
-	 * Error Propagation:
-	 * - Errors from callbacks are passed through unchanged
-	 * - Modern callbacks return result_void directly
-	 * - Legacy callbacks have errors converted automatically
-	 * 
-	 * @return Result of callback execution or base class implementation
-	 */
 	auto callback_job::do_work(void) -> common::VoidResult
 	{
-		// Priority 1: Data callback with stored binary data
-		if (data_callback_)
+		if (auto* data_cb = std::get_if<data_callback_type>(&callback_storage_))
 		{
-			// Execute data-processing callback with job's stored data
-			return data_callback_(data_);
+			if (*data_cb)
+			{
+				return (*data_cb)(data_);
+			}
 		}
-		// Priority 2: Standard parameterless callback
-		else if (callback_)
+		else if (auto* cb = std::get_if<simple_callback_type>(&callback_storage_))
 		{
-			// Execute standard callback function
-			return callback_();
+			if (*cb)
+			{
+				return (*cb)();
+			}
 		}
-		// Priority 3: Fallback to base class implementation
-		else
-		{
-			// No callbacks set - delegate to base job class
-			// This typically returns a "not implemented" error
-			return job::do_work();
-		}
+		return job::do_work();
 	}
 } // namespace kcenon::thread

@@ -1185,3 +1185,144 @@ TEST_F(LockFreeJobQueueTest, PinnedPoolSurvivesQueueDestructionUntilCollect) {
 
     EXPECT_EQ(got.load(), count);
 }
+
+// Phase P3 (#817): Verify multi-segment FIFO ordering and wrap-around across >4 segments.
+TEST_F(LockFreeJobQueueTest, MultiSegmentFifoAndWrapAround) {
+    lockfree_job_queue queue;
+    constexpr int total_jobs = 2048; // 8 x 256-slot segments
+    std::vector<int> executed_order;
+    executed_order.reserve(total_jobs);
+
+    for (int i = 0; i < total_jobs; ++i) {
+        ASSERT_TRUE(queue.enqueue(std::make_unique<callback_job>([i, &executed_order]() -> kcenon::common::VoidResult {
+            executed_order.push_back(i);
+            return kcenon::common::ok();
+        })).is_ok());
+    }
+
+    EXPECT_EQ(queue.size(), static_cast<std::size_t>(total_jobs));
+    EXPECT_FALSE(queue.empty());
+
+    int dequeued = 0;
+    while (true) {
+        auto res = queue.dequeue();
+        if (res.is_err()) {
+            break;
+        }
+        ASSERT_TRUE(res.value()->do_work().is_ok());
+        ++dequeued;
+    }
+
+    ASSERT_EQ(dequeued, total_jobs);
+    ASSERT_EQ(executed_order.size(), static_cast<std::size_t>(total_jobs));
+    for (int i = 0; i < total_jobs; ++i) {
+        EXPECT_EQ(executed_order[static_cast<std::size_t>(i)], i);
+    }
+    EXPECT_EQ(queue.size(), 0u);
+    EXPECT_TRUE(queue.empty());
+}
+
+// Phase P3 (#817): Verify 8P8C contention across many recycled 256-slot segments.
+TEST_F(LockFreeJobQueueTest, MultiSegmentHighContention8x8) {
+    lockfree_job_queue queue;
+    constexpr int num_producers = 8;
+    constexpr int num_consumers = 8;
+    constexpr int jobs_per_producer = 2000;
+    constexpr int total_jobs = num_producers * jobs_per_producer;
+
+    std::atomic<int> produced{0};
+    std::atomic<int> dequeued{0};
+    std::atomic<int> executed{0};
+    std::atomic<bool> producers_done{false};
+    std::latch start_gate(num_producers + num_consumers);
+
+    std::vector<std::thread> consumers;
+    consumers.reserve(num_consumers);
+    for (int c = 0; c < num_consumers; ++c) {
+        consumers.emplace_back([&]() {
+            start_gate.arrive_and_wait();
+            while (dequeued.load(std::memory_order_acquire) < total_jobs) {
+                auto res = queue.dequeue();
+                if (res.is_ok()) {
+                    dequeued.fetch_add(1, std::memory_order_acq_rel);
+                    EXPECT_TRUE(res.value()->do_work().is_ok());
+                } else if (producers_done.load(std::memory_order_acquire) && queue.empty() &&
+                           dequeued.load(std::memory_order_acquire) >= total_jobs) {
+                    break;
+                } else {
+                    std::this_thread::yield();
+                }
+            }
+        });
+    }
+
+    std::vector<std::thread> producers;
+    producers.reserve(num_producers);
+    for (int p = 0; p < num_producers; ++p) {
+        producers.emplace_back([&]() {
+            start_gate.arrive_and_wait();
+            for (int i = 0; i < jobs_per_producer; ++i) {
+                while (true) {
+                    auto j = std::make_unique<callback_job>([&executed]() -> kcenon::common::VoidResult {
+                        executed.fetch_add(1, std::memory_order_relaxed);
+                        return kcenon::common::ok();
+                    });
+                    if (queue.enqueue(std::move(j)).is_ok()) {
+                        produced.fetch_add(1, std::memory_order_relaxed);
+                        break;
+                    }
+                    std::this_thread::yield();
+                }
+            }
+        });
+    }
+
+    for (auto& t : producers) {
+        t.join();
+    }
+    producers_done.store(true, std::memory_order_release);
+    for (auto& t : consumers) {
+        t.join();
+    }
+
+    EXPECT_EQ(produced.load(), total_jobs);
+    EXPECT_EQ(dequeued.load(), total_jobs);
+    EXPECT_EQ(executed.load(), total_jobs);
+    EXPECT_TRUE(queue.empty());
+}
+
+// Phase P3 (#817): Verify segment_pool survives queue destruction across multiple segments.
+TEST_F(LockFreeJobQueueTest, MultiSegmentPinnedPoolSurvivesQueueDestruction) {
+    auto queue = std::make_unique<lockfree_job_queue>();
+    constexpr int count = 1024; // 4 x 256-slot segments
+
+    for (int i = 0; i < count; ++i) {
+        ASSERT_TRUE(queue->enqueue(std::make_unique<callback_job>([]() {
+            return kcenon::common::ok();
+        })).is_ok());
+    }
+
+    std::latch dequeued_latch(1);
+    std::latch destroyed_latch(1);
+    std::atomic<int> got{0};
+
+    std::thread consumer([&]() {
+        while (true) {
+            auto res = queue->dequeue();
+            if (res.is_err()) {
+                break;
+            }
+            got.fetch_add(1, std::memory_order_relaxed);
+        }
+        dequeued_latch.count_down();
+        destroyed_latch.wait();
+        safe_hazard_pointer_domain::instance().collect();
+    });
+
+    dequeued_latch.wait();
+    queue.reset();
+    destroyed_latch.count_down();
+    consumer.join();
+
+    EXPECT_EQ(got.load(), count);
+}

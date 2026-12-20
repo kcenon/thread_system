@@ -43,258 +43,255 @@ inline void backoff(int retry) {
 
 }  // namespace
 
-// Constructor: Initialize with a dummy node
+// Constructor: Initialize with a single empty segment
 lockfree_job_queue::lockfree_job_queue()
-    : pool_(std::make_shared<node_pool>()) {
-    // Create dummy node (Michael-Scott algorithm requires one dummy node)
-    // This simplifies the algorithm by ensuring head and tail are never null
-    node* dummy = new node();
-
-    head_.store(dummy, std::memory_order_relaxed);
-    tail_.store(dummy, std::memory_order_relaxed);
+    : pool_(std::make_shared<segment_pool>()) {
+    segment* initial = new segment();
+    head_segment_.store(initial, std::memory_order_relaxed);
+    tail_segment_.store(initial, std::memory_order_relaxed);
 }
 
-// Destructor: Drain queue and delete all nodes safely
+// Destructor: Drain queue and retire remaining segments safely
 lockfree_job_queue::~lockfree_job_queue() {
-    // Drain remaining jobs (release ownership)
     while (true) {
         auto result = dequeue();
         if (result.is_err()) {
             if (result.error().code == static_cast<int>(error_code::queue_busy)) {
-                continue;  // gave up after retries; the queue is not empty
+                continue;
             }
             break;
         }
-        // Jobs are destroyed when unique_ptr goes out of scope
     }
 
-    // Safe cleanup: acquire semantics ensure we see all writes
-    node* dummy = head_.load(std::memory_order_seq_cst);
-
-    // Retire dummy node through pool-aware reclamation
-    // This ensures the node is only deleted when no other thread
-    // holds a hazard pointer to it (uses explicit memory ordering)
-    retire_node(dummy);
+    segment* current = head_segment_.load(std::memory_order_seq_cst);
+    while (current) {
+        segment* next = current->next.load(std::memory_order_relaxed);
+        retire_segment(current);
+        current = next;
+    }
 }
 
-// Memory ordering: every load and compare-exchange of head_ and tail_ below is
-// seq_cst. Hazard pointers need a store-load ordering between "publish the
-// slot, then re-read head_/tail_" here and "advance head_/tail_, then scan the
-// slots" in the reclaimer; release/acquire lets both sides read the old value
-// and reclaim a node that is still in use (Issue #772). A node is retired only
-// after head_ has moved past it, and head_ never passes tail_, so validating
-// against head_ (for head and its successor) or tail_ (for tail) is enough.
-
-// Enqueue operation (Michael-Scott algorithm)
+// Enqueue operation (Segmented FAAArrayQueue with Safe Hazard Pointers)
 auto lockfree_job_queue::enqueue(std::unique_ptr<job>&& job_ptr, int max_retries) -> common::VoidResult {
     if (!job_ptr) {
-        return common::error_info{static_cast<int>(error_code::invalid_argument), "Cannot enqueue null job", "thread_system"};
+        return common::error_info{
+            static_cast<int>(error_code::invalid_argument),
+            "Cannot enqueue null job",
+            "thread_system"
+        };
     }
 
-    // Acquire hazard pointer guard for tail protection (uses safe memory ordering)
-    safe_hazard_guard hp_tail;
-
-    // Acquire node from pool (reuses retired nodes, falls back to new).
-    // The pop borrows hp_tail to protect the free list head against ABA.
-    node* new_node = pool_->acquire(std::move(job_ptr), hp_tail);
-
-    // Count the job on the caller's size stripe before linking.
-    const std::size_t stripe = size_stripe_index();
-    size_stripes_[stripe].count.fetch_add(1, std::memory_order_relaxed);
-
-    // Limit retries to prevent infinite loop during concurrent mode switching
-    for (int retry = 0; retry < max_retries; ++retry) {
-        // Read current tail
-        node* tail = tail_.load(std::memory_order_seq_cst);
-
-        // Protect tail to ensure it's not reclaimed while we read next
-        hp_tail.protect(tail);
-
-        // Verify tail hasn't changed (if it changed, our protection might be on the wrong node)
-        if (tail != tail_.load(std::memory_order_seq_cst)) {
-            backoff(retry);
-            continue;
-        }
-
-        node* next = tail->next.load(std::memory_order_acquire);
-
-        // Check if tail is still consistent
-        if (tail == tail_.load(std::memory_order_seq_cst)) {
-            if (next == nullptr) {
-                // Tail is pointing to the last node, try to link new node
-                if (tail->next.compare_exchange_weak(
-                        next, new_node,
-                        std::memory_order_release,
-                        std::memory_order_relaxed)) {
-
-                    // Successfully linked, try to swing tail (best effort)
-                    tail_.compare_exchange_weak(
-                        tail, new_node,
-                        std::memory_order_seq_cst,
-                        std::memory_order_relaxed);
-
-                    return common::ok();  // Success
-                }
-                backoff(retry);
-            } else {
-                // Tail is behind, try to advance it
-                tail_.compare_exchange_weak(
-                    tail, next,
-                    std::memory_order_seq_cst,
-                    std::memory_order_relaxed);
-            }
-        } else {
-            backoff(retry);
-        }
+    if (max_retries <= 0) {
+        return common::error_info{
+            static_cast<int>(error_code::queue_busy),
+            "Queue is busy, retry later",
+            "thread_system"
+        };
     }
 
-    // If we exhausted retries, hand the job back to the caller, give the node
-    // back and report error. The node was never linked, so no other thread
-    // reads its data and moving the job out is safe.
-    job_ptr = std::move(new_node->data);
-    size_stripes_[stripe].count.fetch_sub(1, std::memory_order_relaxed);
-
-    // The node goes through hazard pointer reclamation, not straight to the
-    // pool: a thread inside node_pool::acquire() may still protect it as the
-    // list head, and pushing it back now would reintroduce the ABA.
-    retire_node(new_node);
-    return common::error_info{static_cast<int>(error_code::queue_busy), "Queue is busy, retry later", "thread_system"};
-}
-
-// Dequeue operation (Michael-Scott algorithm with Safe Hazard Pointers)
-auto lockfree_job_queue::dequeue() -> common::Result<std::unique_ptr<job>> {
-    // Acquire a single dual-slot hazard pointer guard (slot 0 = head, slot 1 = next)
     safe_hazard_guard hp;
 
-    // Limit retries to prevent infinite loop during concurrent mode switching
-    // This is important for adaptive_job_queue which may switch modes while
-    // dequeue is in progress
-    constexpr int MAX_OUTER_RETRIES = 100;
-    constexpr int MAX_INNER_RETRIES = 10;
+    for (int retry = 0; retry < max_retries; ++retry) {
+        segment* tail = tail_segment_.load(std::memory_order_seq_cst);
+        hp.protect_slot(0, tail);
 
-    for (int outer_retry = 0; outer_retry < MAX_OUTER_RETRIES; ++outer_retry) {
-        // Protect head on slot 0 from reclamation
-        node* head = head_.load(std::memory_order_seq_cst);
-        hp.protect(head);
-
-        // Verify head hasn't changed (ABA protection)
-        if (head != head_.load(std::memory_order_seq_cst)) {
-            backoff(outer_retry);
-            continue;  // Head changed, retry
-        }
-
-        node* tail = tail_.load(std::memory_order_seq_cst);
-
-        // Protect next node on slot 1 until stable (with retry limit)
-        node* next = nullptr;
-        bool next_stable = false;
-        for (int inner_retry = 0; inner_retry < MAX_INNER_RETRIES; ++inner_retry) {
-            next = head->next.load(std::memory_order_acquire);
-            if (next == nullptr) {
-                next_stable = true;
-                break;  // No next node
-            }
-
-            hp.protect_slot(1, next);
-
-            // Verify next is still the same after protection
-            if (next == head->next.load(std::memory_order_acquire)) {
-                next_stable = true;
-                break;  // Stable, protected
-            }
-            backoff(inner_retry);
-            // Next changed, retry protection
-        }
-
-        // If we couldn't stabilize next pointer, retry outer loop
-        if (!next_stable) {
-            backoff(outer_retry);
+        if (tail != tail_segment_.load(std::memory_order_seq_cst)) {
+            backoff(retry);
             continue;
         }
 
-        // Check if head is still consistent
-        if (head == head_.load(std::memory_order_seq_cst)) {
-            if (head == tail) {
-                if (next == nullptr) {
-                    // Queue is empty
-                    return common::error_info{static_cast<int>(error_code::queue_empty), "Queue is empty", "thread_system"};
+        if (tail->enqueue_pos.load(std::memory_order_relaxed) < kSegmentCapacity) {
+            const std::size_t idx = tail->enqueue_pos.fetch_add(1, std::memory_order_acq_rel);
+            if (idx < kSegmentCapacity) {
+                std::uintptr_t expected = kEmpty;
+                const std::uintptr_t desired = reinterpret_cast<std::uintptr_t>(job_ptr.get());
+                if (tail->slots[slot_index(idx)].compare_exchange_strong(
+                        expected, desired,
+                        std::memory_order_release,
+                        std::memory_order_relaxed)) {
+                    (void)job_ptr.release();
+                    size_stripes_[size_stripe_index()].count.fetch_add(1, std::memory_order_relaxed);
+                    return common::ok();
                 }
+                // Slot was poisoned with kTaken by an eager consumer; retry next slot cleanly.
+                continue;
+            }
+        }
 
-                // Tail is behind, try to advance it
-                tail_.compare_exchange_weak(
-                    tail, next,
+        // Segment is full; verify tail didn't advance before linking a successor.
+        if (tail != tail_segment_.load(std::memory_order_seq_cst)) {
+            continue;
+        }
+
+        segment* next = tail->next.load(std::memory_order_acquire);
+        if (next == nullptr) {
+            segment* new_seg = pool_->acquire(hp);
+            new_seg->slots[slot_index(0)].store(
+                reinterpret_cast<std::uintptr_t>(job_ptr.get()),
+                std::memory_order_relaxed);
+            new_seg->enqueue_pos.store(1, std::memory_order_relaxed);
+
+            segment* exp_next = nullptr;
+            if (tail->next.compare_exchange_strong(
+                    exp_next, new_seg,
+                    std::memory_order_release,
+                    std::memory_order_acquire)) {
+                (void)job_ptr.release();
+                tail_segment_.compare_exchange_strong(
+                    tail, new_seg,
                     std::memory_order_seq_cst,
                     std::memory_order_relaxed);
-            } else {
-                if (next == nullptr) {
-                    // Inconsistent state, retry
-                    backoff(outer_retry);
-                    continue;
-                }
-
-                // Try to swing head to next
-                if (head_.compare_exchange_weak(
-                        head, next,
-                        std::memory_order_seq_cst,
-                        std::memory_order_relaxed)) {
-
-                    // Successfully dequeued - now safe to read data
-                    // We now own the old head node exclusively
-                    std::unique_ptr<job> job_data = std::move(next->data);
-
-                    // Retire the old head node for later reclamation (safe memory ordering)
-                    // Reclaimed nodes are returned to the pool instead of deleted
-                    retire_node(head);
-
-                    // Update striped size counter (signed delta avoids cross-thread underflow)
-                    size_stripes_[size_stripe_index()].count.fetch_sub(1, std::memory_order_relaxed);
-
-                    // Return the job data
-                    return std::move(job_data);
-                }
-                backoff(outer_retry);
+                size_stripes_[size_stripe_index()].count.fetch_add(1, std::memory_order_relaxed);
+                return common::ok();
             }
+
+            // Lost the segment link race: scrub slot 0 and retire through HP domain
+            // (segment_pool::acquire() skips protected pointers on the free list).
+            new_seg->slots[slot_index(0)].store(kEmpty, std::memory_order_relaxed);
+            new_seg->enqueue_pos.store(0, std::memory_order_relaxed);
+            retire_segment(new_seg);
+
+            if (exp_next != nullptr) {
+                tail_segment_.compare_exchange_strong(
+                    tail, exp_next,
+                    std::memory_order_seq_cst,
+                    std::memory_order_relaxed);
+            }
+            backoff(retry);
         } else {
-            backoff(outer_retry);
+            tail_segment_.compare_exchange_strong(
+                tail, next,
+                std::memory_order_seq_cst,
+                std::memory_order_relaxed);
         }
     }
 
-    // If we exhausted retries, report the queue as busy, not as empty: the
-    // caller must be able to tell "nothing there" from "gave up", for example
-    // when it drains the queue during a mode switch.
-    return common::error_info{static_cast<int>(error_code::queue_busy), "Queue is busy, retry later", "thread_system"};
+    return common::error_info{
+        static_cast<int>(error_code::queue_busy),
+        "Queue is busy, retry later",
+        "thread_system"
+    };
+}
+
+// Dequeue operation (Segmented FAAArrayQueue with Safe Hazard Pointers)
+auto lockfree_job_queue::dequeue() -> common::Result<std::unique_ptr<job>> {
+    constexpr int max_retries = 10000;
+    safe_hazard_guard hp;
+
+    auto advance_head_or_empty = [&](segment* head) -> bool {
+        segment* next = head->next.load(std::memory_order_acquire);
+        if (next == nullptr) {
+            return false;
+        }
+        // Advance tail_segment_ before retiring head so tail_segment_ never points
+        // at a retired segment.
+        segment* tail = tail_segment_.load(std::memory_order_seq_cst);
+        if (tail == head) {
+            tail_segment_.compare_exchange_strong(
+                tail, next,
+                std::memory_order_seq_cst,
+                std::memory_order_relaxed);
+        }
+        if (head_segment_.compare_exchange_strong(
+                head, next,
+                std::memory_order_seq_cst,
+                std::memory_order_relaxed)) {
+            retire_segment(head);
+        }
+        return true;
+    };
+
+    for (int retry = 0; retry < max_retries; ++retry) {
+        segment* head = head_segment_.load(std::memory_order_seq_cst);
+        hp.protect_slot(0, head);
+
+        if (head != head_segment_.load(std::memory_order_seq_cst)) {
+            backoff(retry);
+            continue;
+        }
+
+        const std::size_t deq = head->dequeue_pos.load(std::memory_order_acquire);
+        if (deq >= kSegmentCapacity) {
+            if (!advance_head_or_empty(head)) {
+                return common::error_info{
+                    static_cast<int>(error_code::queue_empty),
+                    "Queue is empty",
+                    "thread_system"
+                };
+            }
+            continue;
+        }
+
+        const std::size_t enq = head->enqueue_pos.load(std::memory_order_acquire);
+        if (deq >= enq && head->next.load(std::memory_order_acquire) == nullptr) {
+            return common::error_info{
+                static_cast<int>(error_code::queue_empty),
+                "Queue is empty",
+                "thread_system"
+            };
+        }
+
+        const std::size_t idx = head->dequeue_pos.fetch_add(1, std::memory_order_acq_rel);
+        if (idx >= kSegmentCapacity) {
+            if (!advance_head_or_empty(head)) {
+                return common::error_info{
+                    static_cast<int>(error_code::queue_empty),
+                    "Queue is empty",
+                    "thread_system"
+                };
+            }
+            continue;
+        }
+
+        auto& slot = head->slots[slot_index(idx)];
+        std::uintptr_t val = slot.load(std::memory_order_acquire);
+        if (val == kEmpty) {
+            val = slot.exchange(kTaken, std::memory_order_acq_rel);
+        }
+        if (val != kEmpty) {
+            size_stripes_[size_stripe_index()].count.fetch_sub(1, std::memory_order_relaxed);
+            return std::unique_ptr<job>(reinterpret_cast<job*>(val));
+        }
+
+        if (retry >= 8) {
+            backoff(retry - 8);
+        }
+    }
+
+    return common::error_info{
+        static_cast<int>(error_code::queue_busy),
+        "Queue is busy, retry later",
+        "thread_system"
+    };
 }
 
 // Check if queue is empty
 auto lockfree_job_queue::empty() const -> bool {
-    // Use hazard pointer protection to safely access head node
-    // This prevents UAF if another thread retires the head during our check
     safe_hazard_guard hp_head;
 
-    // Try to get a stable read of head
-    // If head keeps changing due to concurrent modifications, retry a few times
     constexpr int MAX_RETRIES = 10;
     for (int retry = 0; retry < MAX_RETRIES; ++retry) {
-        node* head = head_.load(std::memory_order_seq_cst);
-        hp_head.protect(head);
+        segment* head = head_segment_.load(std::memory_order_seq_cst);
+        hp_head.protect_slot(0, head);
 
-        // Verify head hasn't changed after protection
-        if (head != head_.load(std::memory_order_seq_cst)) {
-            continue;  // Head changed, retry
+        if (head != head_segment_.load(std::memory_order_seq_cst)) {
+            continue;
         }
 
-        node* next = head->next.load(std::memory_order_acquire);
-
-        // Queue is empty if head->next is null
-        return next == nullptr;
+        if (head->next.load(std::memory_order_acquire) != nullptr) {
+            return false;
+        }
+        return head->dequeue_pos.load(std::memory_order_acquire) >=
+               head->enqueue_pos.load(std::memory_order_acquire);
     }
 
-    // If we exhausted retries, do one final check without verification
-    // This handles the edge case where head keeps changing but we need a definitive answer
-    node* head = head_.load(std::memory_order_seq_cst);
-    hp_head.protect(head);
-    node* next = head->next.load(std::memory_order_acquire);
-    return next == nullptr;
+    segment* head = head_segment_.load(std::memory_order_seq_cst);
+    hp_head.protect_slot(0, head);
+    if (head->next.load(std::memory_order_acquire) != nullptr) {
+        return false;
+    }
+    return head->dequeue_pos.load(std::memory_order_acquire) >=
+           head->enqueue_pos.load(std::memory_order_acquire);
 }
 
 // Get approximate size
@@ -306,20 +303,18 @@ auto lockfree_job_queue::size() const -> std::size_t {
     return total > 0 ? static_cast<std::size_t>(total) : 0;
 }
 
-// Retire a node through hazard pointers, recycling via pool on reclamation
-void lockfree_job_queue::retire_node(node* n) {
-    if (!n) return;
+// Retire a segment through hazard pointers, recycling via pool on reclamation
+void lockfree_job_queue::retire_segment(segment* seg) {
+    if (!seg) return;
 
-    // Pin pool_ once per live thread in the hazard domain's thread cache so
-    // per-dequeue retire calls avoid shared_ptr reference-count bouncing.
     safe_hazard_pointer_domain::instance().retire_pinned(
-        n,
+        seg,
         [](void* object, void* context) {
-            static_cast<node_pool*>(context)->release(static_cast<node*>(object));
+            static_cast<segment_pool*>(context)->release(static_cast<segment*>(object));
         },
         pool_.get(),
         [](void* arg) -> std::shared_ptr<void> {
-            return *static_cast<const std::shared_ptr<node_pool>*>(arg);
+            return *static_cast<const std::shared_ptr<segment_pool>*>(arg);
         },
         &pool_);
 }

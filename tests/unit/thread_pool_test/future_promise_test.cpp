@@ -13,13 +13,17 @@
 
 #include <kcenon/thread/core/thread_pool.h>
 #include <kcenon/thread/core/thread_worker.h>
+#include <kcenon/thread/core/callback_job.h>
 #include <kcenon/thread/core/cancellable_future.h>
 #include <kcenon/thread/core/future_job.h>
 #include <kcenon/thread/core/submit_options.h>
 #include <kcenon/thread/utils/when_helpers.h>
 
+#include <array>
 #include <atomic>
 #include <chrono>
+#include <cstdint>
+#include <memory>
 #include <stdexcept>
 #include <string>
 #include <thread>
@@ -441,6 +445,74 @@ TEST_F(FuturePromiseTest, SubmitWaitAnyStressAndEdgeCases) {
         EXPECT_GE(res.value(), 0);
         EXPECT_LT(res.value(), 8);
     }
+}
+
+// Phase P3 (#817): Move-only callables, large captures, batch submit, and inline jobs.
+TEST_F(FuturePromiseTest, SubmitMoveOnlyAndLargeCaptureCallable) {
+    auto token = std::make_unique<int>(321);
+    auto fut1 = pool_->submit([ptr = std::move(token)]() {
+        return *ptr + 9;
+    });
+    EXPECT_EQ(fut1.get(), 330);
+
+    std::array<std::uint64_t, 32> large_capture{}; // 256 bytes (> typical std::function SBO)
+    for (std::size_t i = 0; i < large_capture.size(); ++i) {
+        large_capture[i] = static_cast<std::uint64_t>(i + 1);
+    }
+    auto fut2 = pool_->submit([buf = large_capture]() {
+        std::uint64_t sum = 0;
+        for (auto v : buf) {
+            sum += v;
+        }
+        return sum;
+    });
+    EXPECT_EQ(fut2.get(), 528u);
+}
+
+TEST_F(FuturePromiseTest, SubmitBatchExecutesAllAndHandlesStoppedPool) {
+    std::vector<std::function<int()>> tasks;
+    tasks.reserve(16);
+    for (int i = 0; i < 16; ++i) {
+        tasks.emplace_back([i]() { return i * 2; });
+    }
+
+    auto futures = pool_->submit(std::move(tasks));
+    ASSERT_EQ(futures.size(), 16u);
+    for (int i = 0; i < 16; ++i) {
+        EXPECT_EQ(futures[static_cast<std::size_t>(i)].get(), i * 2);
+    }
+
+    ASSERT_TRUE(pool_->stop().is_ok());
+
+    std::vector<std::function<int()>> stopped_tasks;
+    stopped_tasks.emplace_back([]() { return 1; });
+    stopped_tasks.emplace_back([]() { return 2; });
+    auto failed_futures = pool_->submit(std::move(stopped_tasks));
+    ASSERT_EQ(failed_futures.size(), 2u);
+    EXPECT_THROW((void)failed_futures[0].get(), std::runtime_error);
+    EXPECT_THROW((void)failed_futures[1].get(), std::runtime_error);
+}
+
+TEST_F(FuturePromiseTest, MakeCallableJobInlineAndCallbackJobSize) {
+    // Variant storage eliminates one std::function member in callback_job.
+    EXPECT_LE(sizeof(callback_job),
+              sizeof(job) + sizeof(std::function<common::VoidResult(void)>) + 32);
+
+    std::atomic<int> count{0};
+    auto ptr = std::make_unique<int>(40);
+
+    auto j1 = make_callable_job([p = std::move(ptr), &count]() {
+        count.fetch_add(*p, std::memory_order_relaxed);
+    });
+    ASSERT_TRUE(j1->do_work().is_ok());
+    EXPECT_EQ(count.load(), 40);
+
+    auto j2 = make_callable_job([&count]() -> common::VoidResult {
+        count.fetch_add(2, std::memory_order_relaxed);
+        return common::ok();
+    });
+    ASSERT_TRUE(j2->do_work().is_ok());
+    EXPECT_EQ(count.load(), 42);
 }
 
 } // namespace kcenon::thread::test
