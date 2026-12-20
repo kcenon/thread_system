@@ -22,15 +22,52 @@
 
 namespace kcenon::thread {
 
+namespace detail {
+
+template<typename Callable, typename R>
+[[nodiscard]] inline auto execute_promise_task(Callable& callable,
+                                               std::promise<R>& promise,
+                                               const cancellation_token& token)
+    -> common::VoidResult
+{
+    if (token.is_cancelled()) {
+        promise.set_exception(
+            std::make_exception_ptr(
+                std::runtime_error("Job cancelled before execution")
+            )
+        );
+        return make_error_result(error_code::operation_canceled);
+    }
+
+    try {
+        if constexpr (std::is_void_v<R>) {
+            callable();
+            promise.set_value();
+        } else {
+            promise.set_value(callable());
+        }
+    } catch (...) {
+        promise.set_exception(std::current_exception());
+        return make_error_result(
+            error_code::job_execution_failed,
+            "Exception thrown during job execution"
+        );
+    }
+
+    return common::ok();
+}
+
+} // namespace detail
+
 /**
  * @class future_job
  * @brief A job that wraps a callable and provides a future for its result.
  *
  * @tparam R The return type of the callable
  *
- * Used internally by thread_pool::submit() to provide std::future-based
- * async result retrieval. Prefer using thread_pool::submit() directly
- * rather than creating future_job instances manually.
+ * Used when callers explicitly construct a type-erased @c future_job<R>.
+ * For inline single-allocation submission via @c thread_pool::submit(), see
+ * @c typed_future_job<F, R>.
  *
  * ### Thread Safety
  * - The promise is embedded directly in future_job, which is owned by a
@@ -78,43 +115,45 @@ protected:
      * @brief Executes the callable and sets the promise value
      *
      * @return common::VoidResult indicating success or failure
-     *
-     * This method is called by the worker thread. It:
-     * 1. Checks if cancellation was requested
-     * 2. Invokes the callable
-     * 3. Sets the promise value (or exception if one was thrown)
      */
     [[nodiscard]] auto do_work() -> common::VoidResult override {
-        // Check for cancellation before starting
-        if (cancellation_token_.is_cancelled()) {
-            promise_.set_exception(
-                std::make_exception_ptr(
-                    std::runtime_error("Job cancelled before execution")
-                )
-            );
-            return make_error_result(error_code::operation_canceled);
-        }
-
-        try {
-            if constexpr (std::is_void_v<R>) {
-                callable_();
-                promise_.set_value();
-            } else {
-                promise_.set_value(callable_());
-            }
-        } catch (...) {
-            promise_.set_exception(std::current_exception());
-            return make_error_result(
-                error_code::job_execution_failed,
-                "Exception thrown during job execution"
-            );
-        }
-
-        return common::ok();
+        return detail::execute_promise_task(callable_, promise_, cancellation_token_);
     }
 
 private:
     std::function<R()> callable_;
+    std::promise<R> promise_;
+};
+
+/**
+ * @class typed_future_job
+ * @brief Future job storing a concrete callable inline without std::function type erasure.
+ *
+ * @tparam Callable Decayed callable type (supports move-only and large captures)
+ * @tparam R Expected return type
+ */
+template<typename Callable, typename R>
+class typed_future_job final : public job {
+public:
+    template<typename Fn,
+             typename = std::enable_if_t<std::is_invocable_r_v<R, Fn>>>
+    explicit typed_future_job(Fn&& callable, const std::string& name = "future_job")
+        : job(name)
+        , callable_(std::forward<Fn>(callable))
+        , promise_()
+    {}
+
+    [[nodiscard]] auto get_future() -> std::future<R> {
+        return promise_.get_future();
+    }
+
+protected:
+    [[nodiscard]] auto do_work() -> common::VoidResult override {
+        return detail::execute_promise_task(callable_, promise_, cancellation_token_);
+    }
+
+private:
+    Callable callable_;
     std::promise<R> promise_;
 };
 

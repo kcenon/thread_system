@@ -39,7 +39,8 @@ template<typename F, typename R>
 auto thread_pool::submit(F&& callable, const submit_options& opts)
     -> std::future<R>
 {
-    auto job_ptr = std::make_unique<future_job<R>>(
+    using job_t = typed_future_job<std::decay_t<F>, R>;
+    auto job_ptr = std::make_unique<job_t>(
         std::forward<F>(callable),
         opts.name.empty() ? "async_job" : opts.name
     );
@@ -64,11 +65,37 @@ template<typename F, typename R>
 auto thread_pool::submit(std::vector<F>&& callables, const submit_options& opts)
     -> std::vector<std::future<R>>
 {
-    return detail::batch_apply(std::move(callables), [this, &opts](auto&& callable) {
-        submit_options single_opts;
-        single_opts.name = opts.name;
-        return submit<F, R>(std::move(callable), single_opts);
-    });
+    std::vector<std::future<R>> futures;
+    if (callables.empty()) {
+        return futures;
+    }
+
+    using job_t = typed_future_job<std::decay_t<F>, R>;
+    const std::string job_name = opts.name.empty() ? "async_job" : opts.name;
+
+    futures.reserve(callables.size());
+    std::vector<std::unique_ptr<job>> jobs;
+    jobs.reserve(callables.size());
+
+    for (auto& callable : callables) {
+        auto job_ptr = std::make_unique<job_t>(std::move(callable), job_name);
+        futures.push_back(job_ptr->get_future());
+        jobs.push_back(std::move(job_ptr));
+    }
+
+    auto result = enqueue_batch(std::move(jobs));
+    if (result.is_err()) {
+        const auto err = std::make_exception_ptr(
+            std::runtime_error(result.error().message)
+        );
+        for (auto& future : futures) {
+            std::promise<R> error_promise;
+            error_promise.set_exception(err);
+            future = error_promise.get_future();
+        }
+    }
+
+    return futures;
 }
 
 template<typename F, typename R>
