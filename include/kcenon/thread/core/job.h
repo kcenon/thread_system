@@ -36,6 +36,12 @@
 namespace kcenon::thread
 {
 	class job_queue;
+	class thread_worker;
+
+	namespace diagnostics
+	{
+		class thread_pool_diagnostics;
+	}
 
 	/**
 	 * @enum job_priority
@@ -234,6 +240,15 @@ namespace kcenon::thread
 		 *   an error with code operation_canceled if the token is cancelled.
 		 */
 	[[nodiscard]] virtual auto do_work(void) -> common::VoidResult;
+
+	/**
+	 * @brief Indicates whether this job is an aging-tracked typed job.
+	 * @return @c true only for @c aging_typed_job_t instances.
+	 *
+	 * Used by @c aging_typed_job_queue_t on dequeue to avoid RTTI @c dynamic_cast
+	 * overhead on the hot path.
+	 */
+	[[nodiscard]] virtual auto is_aging_job() const noexcept -> bool { return false; }
 	
 	/**
 	 * @brief Sets a cancellation token that can be used to cancel the job.
@@ -527,10 +542,33 @@ namespace kcenon::thread
 		cancellation_token cancellation_token_;
 
 	private:
+		friend class thread_worker;
+		friend class diagnostics::thread_pool_diagnostics;
+
+		/**
+		 * @brief RAII scope attaching a thread-local fallback queue during a burst.
+		 */
+		struct current_queue_scope
+		{
+			explicit current_queue_scope(const std::shared_ptr<job_queue>* queue) noexcept;
+			~current_queue_scope();
+
+			current_queue_scope(const current_queue_scope&) = delete;
+			auto operator=(const current_queue_scope&) -> current_queue_scope& = delete;
+
+		private:
+			const std::shared_ptr<job_queue>* previous_;
+		};
+
 		/**
 		 * @brief Static counter for generating unique job IDs.
 		 */
 		static std::atomic<std::uint64_t> next_job_id_;
+
+		/**
+		 * @brief Count of live thread_pool_diagnostics instances (gates enqueue timestamp capture).
+		 */
+		static std::atomic<std::size_t> active_diagnostics_count_;
 
 		/**
 		 * @brief Unique identifier for this job.

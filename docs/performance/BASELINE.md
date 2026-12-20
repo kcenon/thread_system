@@ -198,4 +198,30 @@ python3 scripts/check_performance_regression.py --current current.json --baselin
 | Date | Version | Change | Impact | Approved By |
 |------|---------|--------|--------|-------------|
 | 2025-10-07 | 1.0 | Initial baseline template created | N/A | Initial setup |
+| 2026-12-20 | 2.0 | Pre-optimization baseline and Tier 1 comparison added | See Sections 1-2 | Benchmark harness |
+| 2026-12-20 | 2.1 | Phased optimization roadmap (P0-P3: #812-#817) | See Section 3 | Interleaved A/B CI |
+
+---
+
+## 3. Phased Performance Optimization Roadmap (P0-P3, Issues #812-#817)
+
+Following post-#810 regression analysis, four phased optimization PRs were delivered on `main` under strict CI interleaved A/B gating:
+
+- **Phase P0 (`#812`, `#813`, PR `#819`, commit `eb678729`)**:
+  - Aligned CI benchmark build flags (`-O3 -DNDEBUG`, `--benchmark_repetitions=3 --benchmark_report_aggregates_only=true`) and `BM_ScalingEfficiency` batch setup inside `PauseTiming()`.
+  - Fixed spinner oversubscription (`max_spinners = (worker_count <= 2 && hw_threads > worker_count) ? worker_count : 1`, `spin_count = 512`), work-conserving chained wakeups (`check_notify_locked` + `pending_wakeups_`), and adaptive batch dequeue sizing (`dequeue_batch_into`).
+  - CI A/B (`ubuntu-24.04`, 5 rounds): 0 regressions across all 21 non-scaling benchmarks (`BM_EmptyJobSubmission/8` -83.8%, `BM_JobThroughput/8/0` -83.4%, `BM_JobThroughput/8/1` -80.2%, `BM_BatchJobSubmission/8/10` -49.9%, `BM_JobThroughput/4/0` -48.9%, `BM_EmptyJobSubmission/4` -48.4%, `BM_BatchJobSubmission/8/100` -17.8%, `BM_BatchJobSubmission/4/10` -16.3%); `BM_ScalingEfficiency/{1,2,4}` CV 0.2%/0.6%/1.0%.
+
+- **Phase P1 (`#814`, `#815`, PR `#820`, commit `2f173c93`)**:
+  - Packed `MetricsBase`/`ThreadPoolMetrics` by writer role (`alignas(64)`), embedded `basic_metrics_` via aliasing `shared_ptr`, gated `job::enqueue_time_` behind active diagnostics, added TLS ID batching, lazy `diagnostics()` initialization, lock-free current-job sentinel CAS, `thread_base` fast continuation, cache-line-aligned hazard pointer records, 32-way retired stripes, and 16-way sharded lock-free `node_pool` + signed `size_stripes_`.
+  - CI A/B (`ubuntu-24.04`, 5 rounds): 0 regressions, 14 improvements, 0 noisy, 10 neutral across 24 benchmarks (`BM_ThreadPoolCreation/1` -62.2%, `/2` -50.6%, `/4` -37.6%, `/8` -21.7%; `BM_JobThroughput/1/0` -17.8%; `BM_EmptyJobSubmission/1` -17.0%; `BM_BatchJobSubmission/8/1000` -15.9%).
+  - Standalone `Performance Benchmark Report`: Throughput 3.63M jobs/s (+136.28% vs baseline), Latency P50 0.35 us (-19.58%), `lockfree_queue` faster than `mutex_queue` at 8T/16T (`511.11 ns` / `521.20 ns` vs `684.17 ns` / `710.81 ns`).
+
+- **Phase P2 (`#816`, PR `#821`, commit `23f51aaa`)**:
+  - Replaced `aging_typed_job_queue_t` O(N) `std::find` unregister with O(1) intrusive swap-and-pop under `jobs_mutex_`, added lockless `std::array` fast queues for `job_types`, replaced hot-path aging `dynamic_cast` with virtual `job::is_aging_job()`, enabled bounded burst draining in `typed_thread_worker_t`, added `steal_batch_into()`, and added event-driven `job_queue::dequeue_wait_for()` for work-stealing idle workers.
+  - CI A/B (`ubuntu-24.04`, 5 rounds): 0 regressions across all 24 `thread_pool` benchmarks; standalone Throughput 4.90M jobs/s (+218.51% vs baseline), Latency P50 0.27 us (-36.09%).
+
+- **Phase P3 (`#817`)**:
+  - Replaced per-node `lockfree_job_queue` with a 256-slot cache-line-permuted segmented FAAArrayQueue + sharded `segment_pool` recycled via `safe_hazard_pointer_domain::retire_pinned`.
+  - Replaced `std::function` wrapper in `thread_pool::submit()` and batch `submit()` with inline `typed_future_job` + single `enqueue_batch()`, unified `callback_job` storage with `std::variant`, and added `inline_callable_job` / `make_callable_job`.
 | 2026-12-20 | 2.0 | Recorded `origin/main` baseline (`3e90a0b4`) in `baseline-reference.json` and added Tier 1 (`#807`/`#808`/`#809`) comparison | Baseline established | Release validation |

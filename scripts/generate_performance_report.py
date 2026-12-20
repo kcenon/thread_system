@@ -43,16 +43,30 @@ def parse_baseline(baseline_file: str) -> Dict[str, float]:
 
     return baselines
 
+def _select_representative_benchmarks(benchmarks: List[Dict[str, Any]]) -> List[Dict[str, Any]]:
+    """Prefer median aggregate entries when present and ignore stddev/cv rows."""
+    has_median = any(b.get('aggregate_name') == 'median' for b in benchmarks)
+    selected: List[Dict[str, Any]] = []
+    for bench in benchmarks:
+        agg = bench.get('aggregate_name')
+        if agg in ('stddev', 'cv'):
+            continue
+        if has_median and agg != 'median':
+            continue
+        selected.append(bench)
+    return selected
+
+
 def extract_key_metrics(results: Dict[str, Any]) -> Dict[str, float]:
     """벤치마크 결과에서 핵심 지표를 추출합니다."""
     metrics = {}
 
     # baseline.json에서 핵심 지표 추출
     if 'baseline' in results:
-        benchmarks = results['baseline'].get('benchmarks', [])
+        benchmarks = _select_representative_benchmarks(results['baseline'].get('benchmarks', []))
 
         for bench in benchmarks:
-            name = bench.get('name', '')
+            name = bench.get('run_name') or bench.get('name', '')
 
             # Throughput calculation (prefer highest measured rate across entries)
             if 'Throughput' in name:
@@ -148,14 +162,14 @@ def generate_report(results: Dict[str, Any], baselines: Dict[str, float],
             continue
 
         report.append(f"### {name}\n\n")
-        benchmarks = data.get('benchmarks', [])
+        benchmarks = _select_representative_benchmarks(data.get('benchmarks', []))
 
         if benchmarks:
             report.append("| Benchmark | Time | Iterations | Items/sec |\n")
             report.append("|-----------|------|------------|----------|\n")
 
-            for bench in benchmarks[:10]:  # 상위 10개만 표시
-                bench_name = bench.get('name', 'Unknown')
+            for bench in benchmarks[:16]:
+                bench_name = bench.get('run_name') or bench.get('name', 'Unknown')
                 cpu_time = bench.get('cpu_time', 0)
                 iterations = bench.get('iterations', 0)
                 items_per_sec = bench.get('items_per_second', 0)

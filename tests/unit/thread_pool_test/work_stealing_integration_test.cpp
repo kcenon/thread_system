@@ -310,3 +310,38 @@ TEST_F(WorkStealingIntegrationTest, UpdatePolicyConfig) {
     // Pool should still be functional
     EXPECT_TRUE(pool_->is_running());
 }
+
+TEST_F(WorkStealingIntegrationTest, EventDrivenWaitWakesImmediatelyOnEnqueue) {
+    auto worker = std::make_unique<thread_worker>(false);
+    worker_policy policy;
+    policy.enable_work_stealing = true;
+    policy.max_steal_attempts = 2;
+    policy.idle_sleep_duration = std::chrono::milliseconds(500);
+    worker->set_policy(policy);
+    worker->set_steal_function([](std::size_t) -> job* { return nullptr; });
+
+    ASSERT_TRUE(pool_->enqueue(std::move(worker)).is_ok());
+    ASSERT_TRUE(pool_->start().is_ok());
+
+    // Give worker a moment to enter dequeue_wait_for(500ms)
+    std::this_thread::sleep_for(std::chrono::milliseconds(20));
+
+    std::atomic<bool> done{false};
+    const auto start = std::chrono::steady_clock::now();
+    ASSERT_TRUE(pool_->enqueue(std::make_unique<callback_job>([&done]() -> common::VoidResult {
+        done.store(true, std::memory_order_release);
+        return common::ok();
+    })).is_ok());
+
+    while (!done.load(std::memory_order_acquire)) {
+        if (std::chrono::steady_clock::now() - start > std::chrono::milliseconds(400)) {
+            break;
+        }
+        std::this_thread::yield();
+    }
+    const auto elapsed = std::chrono::duration_cast<std::chrono::milliseconds>(
+        std::chrono::steady_clock::now() - start);
+
+    EXPECT_TRUE(done.load());
+    EXPECT_LT(elapsed.count(), 250);
+}

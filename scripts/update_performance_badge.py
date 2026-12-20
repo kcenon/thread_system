@@ -12,11 +12,18 @@ def extract_throughput(benchmark_json: str) -> float:
     with open(benchmark_json, 'r') as f:
         data = json.load(f)
 
-    for bench in data.get('benchmarks', []):
-        if 'Throughput' in bench.get('name', ''):
-            return bench.get('items_per_second', 0)
+    benchmarks = data.get('benchmarks', [])
+    has_median = any(b.get('aggregate_name') == 'median' for b in benchmarks)
+    best = 0.0
+    for bench in benchmarks:
+        agg = bench.get('aggregate_name')
+        if agg in ('stddev', 'cv') or (has_median and agg != 'median'):
+            continue
+        name = bench.get('run_name') or bench.get('name', '')
+        if 'Throughput' in name:
+            best = max(best, bench.get('items_per_second', 0))
 
-    return 0
+    return best
 
 def format_throughput(value: float) -> str:
     """Throughput을 읽기 쉬운 형태로 포맷합니다."""

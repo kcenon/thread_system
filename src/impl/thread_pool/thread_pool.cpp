@@ -55,7 +55,7 @@ thread_pool::thread_pool(const std::string& thread_title, const thread_context& 
     , start_pool_(false)
     , job_queue_(std::make_shared<kcenon::thread::job_queue>())
     , context_(context)
-    , pool_cancellation_token_(cancellation_token::create())
+    , pool_cancellation_token_(cancellation_token::create_empty())
     , metrics_service_(std::make_shared<metrics::metrics_service>()) {
     // Report initial pool registration if monitoring is available
     if (context_.monitoring()) {
@@ -88,7 +88,7 @@ thread_pool::thread_pool(const std::string& thread_title,
     , start_pool_(false)
     , job_queue_(std::move(custom_queue))
     , context_(context)
-    , pool_cancellation_token_(cancellation_token::create())
+    , pool_cancellation_token_(cancellation_token::create_empty())
     , metrics_service_(std::make_shared<metrics::metrics_service>()) {
     // Report initial pool registration if monitoring is available
     if (context_.monitoring()) {
@@ -123,7 +123,7 @@ thread_pool::thread_pool(const std::string& thread_title,
     , job_queue_(queue_adapter ? queue_adapter->get_job_queue() : nullptr)
     , queue_adapter_(std::move(queue_adapter))
     , context_(context)
-    , pool_cancellation_token_(cancellation_token::create())
+    , pool_cancellation_token_(cancellation_token::create_empty())
     , metrics_service_(std::make_shared<metrics::metrics_service>()) {
     // Report initial pool registration if monitoring is available
     if (context_.monitoring()) {
@@ -450,8 +450,10 @@ auto thread_pool::enqueue(std::unique_ptr<thread_worker>&& worker) -> common::Vo
     worker->set_job_queue(worker_queue);
     worker->set_context(context_);
     worker->set_metrics(metrics_service_->get_basic_metrics());
-    worker->set_diagnostics(&diagnostics());
-    worker->set_diagnostics_sample_rate(diagnostics().get_config().event_sample_rate);
+    if (auto* diag = diagnostics_ptr_.load(std::memory_order_acquire)) {
+        worker->set_diagnostics(diag);
+        worker->set_diagnostics_sample_rate(diag->get_config().event_sample_rate);
+    }
 
     // Acquire lock before checking start_pool_ and adding worker
     // This prevents race condition with stop():
@@ -466,6 +468,7 @@ auto thread_pool::enqueue(std::unique_ptr<thread_worker>&& worker) -> common::Vo
     // Add worker to vector first, before starting
     // This ensures stop() will see and stop this worker if called concurrently
     workers_.emplace_back(std::move(worker));
+    sync_worker_counts_locked();
 
     // Only start the worker if pool is running
     // Since we hold workers_mutex_, stop() cannot proceed until we release it
@@ -474,6 +477,7 @@ auto thread_pool::enqueue(std::unique_ptr<thread_worker>&& worker) -> common::Vo
         if (start_result.is_err()) {
             // Remove the worker we just added since it failed to start
             workers_.pop_back();
+            sync_worker_counts_locked();
             return start_result.error();
         }
     }
@@ -501,16 +505,18 @@ auto thread_pool::enqueue_batch(std::vector<std::unique_ptr<thread_worker>>&& wo
     // Track the starting index for rollback in case of error
     std::size_t start_index = workers_.size();
 
-    // Get diagnostics pointer and config once outside the loop for efficiency
-    auto* diag = &diagnostics();
-    const auto sample_rate = diag->get_config().event_sample_rate;
+    // Propagate diagnostics only if diagnostics() has already been initialized
+    auto* diag = diagnostics_ptr_.load(std::memory_order_acquire);
+    const auto sample_rate = diag ? diag->get_config().event_sample_rate : 1u;
 
     for (auto& worker : workers) {
         worker->set_job_queue(job_queue_);
         worker->set_context(context_);
         worker->set_metrics(metrics_service_->get_basic_metrics());
-        worker->set_diagnostics(diag);
-        worker->set_diagnostics_sample_rate(sample_rate);
+        if (diag) {
+            worker->set_diagnostics(diag);
+            worker->set_diagnostics_sample_rate(sample_rate);
+        }
 
         // Add worker to vector first
         workers_.emplace_back(std::move(worker));
@@ -522,11 +528,13 @@ auto thread_pool::enqueue_batch(std::vector<std::unique_ptr<thread_worker>>&& wo
                 // Rollback: remove all workers added in this batch
                 workers_.erase(workers_.begin() + static_cast<std::ptrdiff_t>(start_index),
                                workers_.end());
+                sync_worker_counts_locked();
                 return start_result.error();
             }
         }
     }
 
+    sync_worker_counts_locked();
     return common::ok();
 }
 
@@ -738,9 +746,9 @@ auto thread_pool::check_worker_health(bool restart_failed) -> std::size_t {
 
     // Restart workers if requested and pool is running
     if (restart_failed && failed_count > 0 && is_running()) {
-        // Get diagnostics pointer and config for new workers
-        auto* diag = &diagnostics();
-        const auto sample_rate = diag->get_config().event_sample_rate;
+        // Propagate diagnostics only if diagnostics() has already been initialized
+        auto* diag = diagnostics_ptr_.load(std::memory_order_acquire);
+        const auto sample_rate = diag ? diag->get_config().event_sample_rate : 1u;
 
         // Create new workers to replace failed ones
         for (std::size_t i = 0; i < failed_count; ++i) {
@@ -750,8 +758,10 @@ auto thread_pool::check_worker_health(bool restart_failed) -> std::size_t {
             // Set job queue and diagnostics
             worker->set_job_queue(job_queue_);
             worker->set_metrics(metrics_service_->get_basic_metrics());
-            worker->set_diagnostics(diag);
-            worker->set_diagnostics_sample_rate(sample_rate);
+            if (diag) {
+                worker->set_diagnostics(diag);
+                worker->set_diagnostics_sample_rate(sample_rate);
+            }
 
             // Start the new worker
             auto start_result = worker->start();
@@ -762,6 +772,7 @@ auto thread_pool::check_worker_health(bool restart_failed) -> std::size_t {
 
             workers_.push_back(std::move(worker));
         }
+        sync_worker_counts_locked();
     }
 
     return failed_count;
@@ -780,19 +791,41 @@ auto thread_pool::get_active_worker_count() const -> std::size_t {
 // Diagnostics
 // ============================================================================
 
+auto thread_pool::ensure_diagnostics() const -> diagnostics::thread_pool_diagnostics* {
+    if (auto* diag = diagnostics_ptr_.load(std::memory_order_acquire)) {
+        return diag;
+    }
+
+    std::scoped_lock<std::mutex> init_lock(diagnostics_init_mutex_);
+    if (auto* diag = diagnostics_ptr_.load(std::memory_order_relaxed)) {
+        return diag;
+    }
+
+    diagnostics_ = std::make_unique<diagnostics::thread_pool_diagnostics>(
+        const_cast<thread_pool&>(*this));
+    auto* diag = diagnostics_.get();
+
+    const auto sample_rate = diag->get_config().event_sample_rate;
+    {
+        std::scoped_lock<std::mutex> lock(workers_mutex_);
+        for (const auto& worker : workers_) {
+            if (worker) {
+                worker->set_diagnostics(diag);
+                worker->set_diagnostics_sample_rate(sample_rate);
+            }
+        }
+    }
+
+    diagnostics_ptr_.store(diag, std::memory_order_release);
+    return diag;
+}
+
 auto thread_pool::diagnostics() -> diagnostics::thread_pool_diagnostics& {
-    std::call_once(diagnostics_init_flag_, [this]() {
-        diagnostics_ = std::make_unique<diagnostics::thread_pool_diagnostics>(*this);
-    });
-    return *diagnostics_;
+    return *ensure_diagnostics();
 }
 
 auto thread_pool::diagnostics() const -> const diagnostics::thread_pool_diagnostics& {
-    std::call_once(diagnostics_init_flag_, [this]() {
-        diagnostics_ = std::make_unique<diagnostics::thread_pool_diagnostics>(
-            const_cast<thread_pool&>(*this));
-    });
-    return *diagnostics_;
+    return *ensure_diagnostics();
 }
 
 auto thread_pool::collect_worker_diagnostics() const
@@ -924,7 +957,20 @@ auto thread_pool::remove_workers_internal(std::size_t count, std::size_t min_wor
                               removed, count));
     }
 
+    if (removed > 0) {
+        sync_worker_counts_locked();
+    }
+
     return common::ok();
+}
+
+auto thread_pool::sync_worker_counts_locked() noexcept -> void {
+    const std::size_t count = workers_.size();
+    for (auto& worker : workers_) {
+        if (worker) {
+            worker->set_pool_worker_count(count);
+        }
+    }
 }
 
 }  // namespace kcenon::thread

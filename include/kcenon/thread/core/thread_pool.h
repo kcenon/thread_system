@@ -781,9 +781,22 @@ namespace kcenon::thread
 		mutable std::unique_ptr<diagnostics::thread_pool_diagnostics> diagnostics_;
 
 		/**
-		 * @brief Once flag for thread-safe lazy initialization of diagnostics_.
+		 * @brief Lock-free pointer to initialized diagnostics (nullptr until diagnostics() is accessed).
 		 */
-		mutable std::once_flag diagnostics_init_flag_;
+		mutable std::atomic<diagnostics::thread_pool_diagnostics*> diagnostics_ptr_{nullptr};
+
+		/**
+		 * @brief Mutex guarding lazy creation of diagnostics_.
+		 *
+		 * Using std::mutex + release/acquire diagnostics_ptr_ avoids std::call_once
+		 * false-positive races against non-TSan-instrumented libc++ builds.
+		 */
+		mutable std::mutex diagnostics_init_mutex_;
+
+		/**
+		 * @brief Returns initialized diagnostics pointer, initializing lazily on first access.
+		 */
+		[[nodiscard]] auto ensure_diagnostics() const -> diagnostics::thread_pool_diagnostics*;
 
 		/**
 		 * @brief Registered pool policies for extending thread pool behavior.
@@ -809,6 +822,11 @@ namespace kcenon::thread
 		 */
 		[[nodiscard]] auto remove_workers_internal(std::size_t count, std::size_t min_workers = 1)
 		    -> common::VoidResult;
+
+		/**
+		 * @brief Propagate current worker count to all registered workers (requires workers_mutex_).
+		 */
+		auto sync_worker_counts_locked() noexcept -> void;
 	};
 } // namespace kcenon::thread
 

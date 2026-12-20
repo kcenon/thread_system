@@ -18,7 +18,10 @@
 #include <kcenon/thread/interfaces/scheduler_interface.h>
 #include <kcenon/thread/interfaces/queue_capabilities_interface.h>
 
+#include <array>
 #include <atomic>
+#include <cstddef>
+#include <cstdint>
 #include <memory>
 #include <optional>
 
@@ -61,8 +64,8 @@ namespace detail {
  *
  * @see lockfree_job_queue_test.cpp for usage examples
  */
-class lockfree_job_queue : public scheduler_interface,
-                           public queue_capabilities_interface {
+class alignas(64) lockfree_job_queue : public scheduler_interface,
+                                       public queue_capabilities_interface {
 public:
     /**
      * @brief Constructs an empty lock-free job queue
@@ -235,142 +238,154 @@ public:
     }
 
 private:
+    static constexpr std::size_t kSegmentCapacity = 256;
+    static constexpr std::uintptr_t kEmpty = 0;
+    static constexpr std::uintptr_t kTaken = 1;
+
+    // Permute sequential slot indices across all 32 cache lines of a 256-slot
+    // array so concurrent FAA claimers rarely collide on the same 64B line.
+    [[nodiscard]] static constexpr auto slot_index(std::size_t idx) noexcept -> std::size_t {
+        return ((idx & 31u) << 3u) | ((idx >> 5u) & 7u);
+    }
+
     /**
-     * @brief Internal queue node structure
-     *
-     * Nodes use atomic pointers for lock-free traversal.
-     * Each node holds one job (or nullptr for dummy node).
+     * @brief Fixed-capacity ring segment of atomic job pointer slots.
      */
-    struct node {
-        std::unique_ptr<job> data;          // Payload (nullptr for dummy node)
-        std::atomic<node*> next{nullptr};   // Next node in queue
+    struct alignas(64) segment {
+        alignas(64) std::atomic<std::size_t> enqueue_pos{0};
+        alignas(64) std::atomic<std::size_t> dequeue_pos{0};
+        alignas(64) std::atomic<segment*> next{nullptr};
+        alignas(64) std::array<std::atomic<std::uintptr_t>, kSegmentCapacity> slots{};
 
-        node() : data(nullptr), next(nullptr) {}
-
-        explicit node(std::unique_ptr<job>&& job_data)
-            : data(std::move(job_data))
-            , next(nullptr) {}
+        segment() noexcept = default;
     };
 
     /**
-     * @brief Lock-free node freelist (Treiber stack) for node recycling
+     * @brief 16-way sharded lock-free segment freelist recycled via hazard pointers.
      *
-     * Reduces heap allocations by reusing retired queue nodes. Nodes are
-     * returned to the pool via hazard pointer reclamation callbacks and
-     * acquired on enqueue instead of calling new.
-     *
-     * Shared via shared_ptr so retire callbacks remain valid after queue
-     * destruction (the hazard pointer domain is a process-wide singleton
-     * and may invoke deleters after the queue is destroyed).
-     *
-     * ABA: a pop compares only the head pointer, so it would be wrong if the
-     * head node left the list and came back between reading its next pointer
-     * and the compare-exchange. acquire() prevents that with a hazard
-     * pointer: a node returns to the list only through hazard pointer
-     * reclamation, which skips a node that is protected. For this to hold,
-     * release() must only be called from the reclamation callback or for a
-     * node that was never shared (see retire_node()).
+     * Uses hazard slot 1 inside acquire() so callers protecting tail_segment_ in
+     * slot 0 retain protection across pool pops.
      */
-    class node_pool {
+    class segment_pool {
     public:
-        node_pool() = default;
+        static constexpr std::size_t kShardCount = 16;
 
-        ~node_pool() {
-            // Drain freelist and delete all pooled nodes
-            node* head = free_list_.load(std::memory_order_relaxed);
-            while (head) {
-                node* next = head->next.load(std::memory_order_relaxed);
-                delete head;
-                head = next;
+        segment_pool() = default;
+
+        ~segment_pool() {
+            for (auto& s : shards_) {
+                segment* head = s.free_list.load(std::memory_order_relaxed);
+                while (head) {
+                    segment* next = head->next.load(std::memory_order_relaxed);
+                    delete head;
+                    head = next;
+                }
             }
         }
 
-        // Non-copyable, non-movable
-        node_pool(const node_pool&) = delete;
-        node_pool& operator=(const node_pool&) = delete;
+        segment_pool(const segment_pool&) = delete;
+        segment_pool& operator=(const segment_pool&) = delete;
 
-        /**
-         * @brief Acquire a node from the pool, or allocate a new one
-         * @param job_data Job to store in the node
-         * @param guard Hazard guard of the calling thread, used to protect
-         *        the list head during the pop and cleared before returning
-         * @return Pointer to a ready-to-use node
-         */
-        node* acquire(std::unique_ptr<job>&& job_data, safe_hazard_guard& guard) {
-            while (true) {
-                node* head = free_list_.load(std::memory_order_seq_cst);
-                if (head == nullptr) {
-                    break;
-                }
-
-                // Protect the head, then check that it is still the head.
-                // From here on it cannot be reclaimed and pushed back, so a
-                // successful compare-exchange means it never left the list
-                // and the next pointer read below is still its successor.
-                guard.protect(head);
-                if (head != free_list_.load(std::memory_order_seq_cst)) {
+        [[nodiscard]] segment* acquire(safe_hazard_guard& guard) {
+            const std::size_t home = shard_index();
+            if (segment* head = pop_shard(shards_[home], guard)) {
+                return head;
+            }
+            for (std::size_t offset = 1; offset < kShardCount; ++offset) {
+                auto& candidate = shards_[(home + offset) & (kShardCount - 1)];
+                if (candidate.free_list.load(std::memory_order_relaxed) == nullptr) {
                     continue;
                 }
-
-                node* next = head->next.load(std::memory_order_acquire);
-                if (free_list_.compare_exchange_weak(
-                        head, next,
-                        std::memory_order_seq_cst,
-                        std::memory_order_relaxed)) {
-                    guard.clear();
-                    // Reuse pooled node — reset fields
-                    head->data = std::move(job_data);
-                    head->next.store(nullptr, std::memory_order_relaxed);
+                if (segment* head = pop_shard(candidate, guard)) {
                     return head;
                 }
             }
-            // Pool empty — allocate fresh node
-            guard.clear();
-            return new node(std::move(job_data));
+            guard.clear_slot(1);
+            return new segment();
         }
 
-        /**
-         * @brief Return a retired node to the pool for reuse
-         * @param n Node to recycle (must have been fully retired by HP scan)
-         *
-         * Never call this directly for a node that came from acquire():
-         * another thread may still hold it as the list head in its own
-         * acquire(). Use lockfree_job_queue::retire_node() instead.
-         */
-        void release(node* n) {
-            if (!n) return;
-            // Clear payload before pooling
-            n->data.reset();
-            node* old_head = free_list_.load(std::memory_order_relaxed);
+        void release(segment* seg) {
+            if (!seg) return;
+            seg->enqueue_pos.store(0, std::memory_order_relaxed);
+            seg->dequeue_pos.store(0, std::memory_order_relaxed);
+            seg->next.store(nullptr, std::memory_order_relaxed);
+            for (auto& slot : seg->slots) {
+                slot.store(kEmpty, std::memory_order_relaxed);
+            }
+            auto& target = shards_[shard_index()].free_list;
+            segment* old_head = target.load(std::memory_order_relaxed);
             do {
-                n->next.store(old_head, std::memory_order_relaxed);
-            } while (!free_list_.compare_exchange_weak(
-                old_head, n,
+                seg->next.store(old_head, std::memory_order_relaxed);
+            } while (!target.compare_exchange_weak(
+                old_head, seg,
                 std::memory_order_release,
                 std::memory_order_relaxed));
         }
 
     private:
-        alignas(64) std::atomic<node*> free_list_{nullptr};
+        struct alignas(64) shard {
+            std::atomic<segment*> free_list{nullptr};
+        };
+
+        [[nodiscard]] static auto shard_index() noexcept -> std::size_t {
+            static std::atomic<std::size_t> next_shard{0};
+            thread_local const std::size_t idx =
+                next_shard.fetch_add(1, std::memory_order_relaxed) & (kShardCount - 1);
+            return idx;
+        }
+
+        static segment* pop_shard(shard& target, safe_hazard_guard& guard) {
+            while (true) {
+                segment* head = target.free_list.load(std::memory_order_seq_cst);
+                if (head == nullptr) {
+                    return nullptr;
+                }
+
+                // Borrow slot 1 so slot 0 remains reserved for the queue head/tail guard.
+                guard.protect_slot(1, head);
+                if (head != target.free_list.load(std::memory_order_seq_cst)) {
+                    continue;
+                }
+
+                segment* next = head->next.load(std::memory_order_acquire);
+                if (target.free_list.compare_exchange_weak(
+                        head, next,
+                        std::memory_order_seq_cst,
+                        std::memory_order_relaxed)) {
+                    guard.clear_slot(1);
+                    head->next.store(nullptr, std::memory_order_relaxed);
+                    return head;
+                }
+            }
+        }
+
+        std::array<shard, kShardCount> shards_{};
     };
 
-    /// Retire a node through hazard pointers, recycling via pool on reclamation
-    void retire_node(node* n);
+    static constexpr std::size_t kSizeStripes = 16;
+    struct alignas(64) size_stripe {
+        std::atomic<std::ptrdiff_t> count{0};
+    };
 
-    // Queue state: head and tail pointers on separate cache lines to avoid
-    // false sharing between concurrent producers and consumers.
-    alignas(64) std::atomic<node*> head_;  // Dequeue end (seq_cst for HP)
-    alignas(64) std::atomic<node*> tail_;  // Enqueue end (seq_cst for HP)
+    [[nodiscard]] static auto size_stripe_index() noexcept -> std::size_t {
+        static std::atomic<std::size_t> next_stripe{0};
+        thread_local const std::size_t idx =
+            next_stripe.fetch_add(1, std::memory_order_relaxed) & (kSizeStripes - 1);
+        return idx;
+    }
 
-    // Node pool for recycling retired nodes (shared_ptr for capture safety)
-    alignas(64) std::shared_ptr<node_pool> pool_;
+    /// Retire a segment through hazard pointers, recycling via segment_pool on reclamation.
+    void retire_segment(segment* seg);
 
-    // Hazard pointer domain for safe memory reclamation
-    // Requires seq_cst on head_/tail_; see the ordering contract in safe_hazard_pointer.h
-    using node_hp_domain = typed_safe_hazard_domain<node>;
+    // Queue state: head and tail segment pointers on separate cache lines.
+    alignas(64) std::atomic<segment*> head_segment_{nullptr};
+    alignas(64) std::atomic<segment*> tail_segment_{nullptr};
 
-    // Statistics (for monitoring, relaxed memory order)
-    alignas(64) mutable std::atomic<std::size_t> approximate_size_{0};
+    // Segment pool for recycling retired segments (shared_ptr keeps deleter safe).
+    alignas(64) std::shared_ptr<segment_pool> pool_;
+
+    // Sharded statistics counters (relaxed, summed on size() reads).
+    alignas(64) mutable std::array<size_stripe, kSizeStripes> size_stripes_{};
 };
 
 }  // namespace detail

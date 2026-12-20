@@ -8,6 +8,7 @@
 #include <kcenon/thread/utils/formatter.h>
 
 #include <algorithm>
+#include <cstdint>
 #include <thread>
 
 // Platform-specific CPU pause intrinsics
@@ -16,6 +17,32 @@
 #endif
 
 using namespace utility_module;
+
+namespace
+{
+	inline auto cpu_pause_hint() noexcept -> void
+	{
+		#if defined(_MSC_VER)
+			#if defined(_M_IX86) || defined(_M_X64)
+				_mm_pause();
+			#elif defined(_M_ARM) || defined(_M_ARM64)
+				__yield();
+			#else
+				std::this_thread::yield();
+			#endif
+		#elif defined(__GNUC__) || defined(__clang__)
+			#if defined(__x86_64__) || defined(__i386__)
+				__builtin_ia32_pause();
+			#elif defined(__aarch64__) || defined(__arm__)
+				__asm__ __volatile__("yield");
+			#else
+				std::this_thread::yield();
+			#endif
+		#else
+			std::this_thread::yield();
+		#endif
+	}
+} // namespace
 
 /**
  * @file thread_worker.cpp
@@ -47,6 +74,24 @@ using namespace utility_module;
 
 namespace kcenon::thread
 {
+	namespace
+	{
+		// Non-dereferenceable sentinel placed into current_job_ by inspectors
+		// (on_stop_requested / get_current_job_info) under current_job_mutex_.
+		inline job* const kInspectingJobSentinel = reinterpret_cast<job*>(std::uintptr_t{1});
+
+		[[nodiscard]] auto calculate_wait_time(std::chrono::steady_clock::time_point now,
+		                                       std::chrono::steady_clock::time_point enqueue_time) noexcept
+			-> std::chrono::nanoseconds
+		{
+			if (enqueue_time == std::chrono::steady_clock::time_point{})
+			{
+				return std::chrono::nanoseconds{0};
+			}
+			return std::chrono::duration_cast<std::chrono::nanoseconds>(now - enqueue_time);
+		}
+	} // namespace
+
 	// Initialize static member
 	std::atomic<std::size_t> thread_worker::next_worker_id_{0};
 	/**
@@ -121,12 +166,12 @@ namespace kcenon::thread
 
 			// Signal that queue replacement is in progress
 			queue_being_replaced_ = true;
-			queue_replacement_pending_.store(true, std::memory_order_release);
+			queue_replacement_pending_.store(true, std::memory_order_seq_cst);
 
 			// Wait for current job to complete
 			// Predicate ensures we don't proceed while a job is executing
 			queue_cv_.wait(lock, [this] {
-				return current_job_.load(std::memory_order_acquire) == nullptr;
+				return current_job_.load(std::memory_order_seq_cst) == nullptr;
 			});
 
 			// Save old queue so we can wake any blocked dequeue() calls
@@ -134,6 +179,7 @@ namespace kcenon::thread
 
 			// Replace the queue pointer
 			job_queue_ = std::move(job_queue);
+			queue_generation_.fetch_add(1, std::memory_order_release);
 
 			// Clear replacement flag
 			queue_being_replaced_ = false;
@@ -175,12 +221,17 @@ void thread_worker::set_metrics(std::shared_ptr<metrics::ThreadPoolMetrics> metr
 
 void thread_worker::set_diagnostics(diagnostics::thread_pool_diagnostics* diag)
 {
-	diagnostics_ = diag;
+	diagnostics_.store(diag, std::memory_order_release);
 }
 
 void thread_worker::set_diagnostics_sample_rate(std::uint32_t rate)
 {
-	diagnostics_sample_rate_ = (rate > 0) ? rate : 1;
+	diagnostics_sample_rate_.store((rate > 0) ? rate : 1, std::memory_order_relaxed);
+}
+
+void thread_worker::set_pool_worker_count(std::size_t count) noexcept
+{
+	pool_worker_count_.store(count > 0 ? count : 1, std::memory_order_relaxed);
 }
 
 void thread_worker::set_policy(const worker_policy& policy)
@@ -244,7 +295,8 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 		return nullptr;
 	}
 
-	// Apply exponential backoff between steal attempts
+	// Spin briefly with CPU pause hints before sleeping on backoff to keep
+	// work-stealing responsive without immediate context-switch penalties.
 	for (std::size_t attempt = 0; attempt < policy_.max_steal_attempts; ++attempt)
 	{
 		job* stolen = steal_function_(worker_id_);
@@ -253,11 +305,18 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 			return std::unique_ptr<job>(stolen);
 		}
 
-		// Exponential backoff
-		if (attempt > 0)
+		if (attempt + 1 < policy_.max_steal_attempts)
 		{
-			auto backoff = policy_.steal_backoff * (1 << (attempt - 1));
-			std::this_thread::sleep_for(backoff);
+			if (attempt < 2)
+			{
+				cpu_pause_hint();
+			}
+			else
+			{
+				const auto shift = std::min<std::size_t>(attempt - 2, 10);
+				auto backoff = policy_.steal_backoff * (std::size_t{1} << shift);
+				std::this_thread::sleep_for(backoff);
+			}
 		}
 	}
 
@@ -341,6 +400,14 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 		return common::ok();
 	}
 
+	auto thread_worker::after_stop() -> common::VoidResult
+	{
+		worker_cached_queue_.reset();
+		worker_cached_generation_ = 0;
+		worker_cached_token_ = cancellation_token::create_empty();
+		return common::ok();
+	}
+
 	/**
 	 * @brief Executes a single work cycle by processing one job from the queue.
 	 *
@@ -395,8 +462,10 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 	 */
 	auto thread_worker::do_work() -> common::VoidResult
 	{
-		std::shared_ptr<job_queue> local_queue;
-		cancellation_token local_worker_token;
+		const auto current_gen = queue_generation_.load(std::memory_order_acquire);
+		if (worker_cached_queue_ == nullptr ||
+		    current_gen != worker_cached_generation_ ||
+		    worker_cached_token_.is_empty())
 		{
 			std::lock_guard<std::mutex> lock(queue_mutex_);
 			if (job_queue_ == nullptr)
@@ -407,15 +476,19 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 					"thread_system"
 				};
 			}
-			local_queue = job_queue_;
+			worker_cached_queue_ = job_queue_;
+			worker_cached_generation_ = queue_generation_.load(std::memory_order_acquire);
 			if (worker_cancellation_token_.is_empty() && !is_stop_requested())
 			{
 				worker_cancellation_token_ = cancellation_token::create();
 			}
-			local_worker_token = worker_cancellation_token_;
+			worker_cached_token_ = worker_cancellation_token_;
 		}
+		const std::shared_ptr<job_queue>& local_queue = worker_cached_queue_;
+		const cancellation_token& local_worker_token = worker_cached_token_;
 
 		constexpr std::size_t kBatchSize = 8;
+		const std::size_t worker_count = pool_worker_count_.load(std::memory_order_relaxed);
 		batch_buffer_.clear();
 		if (batch_buffer_.capacity() < kBatchSize)
 		{
@@ -441,7 +514,7 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 					}
 				}
 
-				if (local_queue->dequeue_batch_into(batch_buffer_, kBatchSize) > 0)
+				if (local_queue->dequeue_batch_into(batch_buffer_, kBatchSize, worker_count) > 0)
 				{
 					return true;
 				}
@@ -454,21 +527,27 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 				}
 
 				is_idle_.store(true, std::memory_order_relaxed);
-				std::this_thread::sleep_for(policy_.idle_sleep_duration);
+				auto waited = local_queue->dequeue_wait_for(policy_.idle_sleep_duration);
+				if (waited.is_ok())
+				{
+					is_idle_.store(false, std::memory_order_relaxed);
+					batch_buffer_.push_back(std::move(waited.value()));
+					return true;
+				}
 				return false;
 			}
 
-			// Try non-blocking zero-alloc batch drain first
-			if (local_queue->dequeue_batch_into(batch_buffer_, kBatchSize) > 0)
+			// Try non-blocking zero-alloc adaptive batch drain first
+			if (local_queue->dequeue_batch_into(batch_buffer_, kBatchSize, worker_count) > 0)
 			{
 				return true;
 			}
 
-			// Phase 1: Bounded spinner pool (caps concurrent spinners per queue to avoid
-			// both futex_wake overhead on fast producer streams and vCPU oversubscription)
+			// Phase 1: Bounded spinner per queue prevents CPU oversubscription on
+			// multi-worker pools while keeping small (<=2-worker) pools spin-active on spare cores.
 			static const std::size_t hw_threads = std::thread::hardware_concurrency();
-			static const std::size_t max_spinners = std::min<std::size_t>(
-				3, std::max<std::size_t>(1, hw_threads > 1 ? hw_threads - 1 : 1));
+			const std::size_t max_spinners =
+				(worker_count <= 2 && hw_threads > worker_count) ? worker_count : 1;
 			if (local_queue->try_acquire_spinner(max_spinners))
 			{
 				struct spinner_guard
@@ -494,12 +573,12 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 						return false;
 					}
 
-					if (!local_queue->empty())
+					if (local_queue->has_pending_work_relaxed())
 					{
 						// Release spinner slot before dequeue_batch_into() so Dekker seq_cst
 						// ordering guarantees zero lost wakeups.
 						guard.release();
-						if (local_queue->dequeue_batch_into(batch_buffer_, kBatchSize) > 0)
+						if (local_queue->dequeue_batch_into(batch_buffer_, kBatchSize, worker_count) > 0)
 						{
 							return true;
 						}
@@ -512,25 +591,14 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 					}
 
 					// CPU pause hint to reduce contention and power consumption
-					#if defined(_MSC_VER)
-						#if defined(_M_IX86) || defined(_M_X64)
-							_mm_pause();
-						#elif defined(_M_ARM) || defined(_M_ARM64)
-							__yield();
-						#else
-							std::this_thread::yield();
-						#endif
-					#elif defined(__GNUC__) || defined(__clang__)
-						#if defined(__x86_64__) || defined(__i386__)
-							__builtin_ia32_pause();
-						#elif defined(__aarch64__) || defined(__arm__)
-							__asm__ __volatile__("yield");
-						#else
-							std::this_thread::yield();
-						#endif
-					#else
-						std::this_thread::yield();
-					#endif
+					cpu_pause_hint();
+				}
+
+				// Dekker re-check after releasing the spinner slot before sleeping on CV
+				guard.release();
+				if (local_queue->dequeue_batch_into(batch_buffer_, kBatchSize, worker_count) > 0)
+				{
+					return true;
 				}
 			}
 
@@ -592,12 +660,14 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 		const bool has_monitoring = (context_.monitoring() != nullptr);
 		std::optional<common::VoidResult> last_error;
 
-		// Clears current_job_ and destroys the job under queue_mutex_ on every
-		// exit path, including stack unwinding (Issue #225/#771).
+		// Clears current_job_ lock-free via sentinel CAS in the common path; falls back to
+		// current_job_mutex_ only if an inspector holds kInspectingJobSentinel, and notifies
+		// set_job_queue() only when queue replacement is pending (Issue #225/#771/#814).
 		struct current_job_guard
 		{
 			thread_worker& worker;
 			std::unique_ptr<job>& owned_job;
+			job* expected_job{nullptr};
 			bool released{false};
 
 			void release()
@@ -608,22 +678,34 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 				}
 				released = true;
 
-				std::lock_guard<std::mutex> notify_lock(worker.queue_mutex_);
-				worker.current_job_.store(nullptr, std::memory_order_release);
+				job* expected = expected_job;
+				if (!worker.current_job_.compare_exchange_strong(
+				        expected, nullptr,
+				        std::memory_order_seq_cst,
+				        std::memory_order_acquire))
+				{
+					// An inspector currently holds kInspectingJobSentinel; wait until it unlocks.
+					std::lock_guard<std::mutex> inspect_lock(worker.current_job_mutex_);
+					worker.current_job_.store(nullptr, std::memory_order_seq_cst);
+				}
 
-				// Destroy the job while holding the mutex: on_stop_requested()
-				// takes the same mutex before reading current_job_.
 				owned_job.reset();
 
-				// Only wake set_job_queue() when a replacement is waiting.
-				if (worker.queue_being_replaced_)
+				if (worker.queue_replacement_pending_.load(std::memory_order_seq_cst))
 				{
-					worker.queue_cv_.notify_all();
+					std::lock_guard<std::mutex> lock(worker.queue_mutex_);
+					if (worker.queue_being_replaced_)
+					{
+						worker.queue_cv_.notify_all();
+					}
 				}
 			}
 
 			~current_job_guard() { release(); }
 		};
+
+		// Attach queue once for the whole burst rather than bumping weak_ptr control blocks per job
+		const job::current_queue_scope burst_queue_scope{&local_queue};
 
 		while (!batch_buffer_.empty())
 		{
@@ -642,9 +724,10 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 					continue;
 				}
 
-				const bool should_trace = diagnostics_
-					&& diagnostics_->is_tracing_enabled()
-					&& (++diagnostics_counter_ % diagnostics_sample_rate_ == 0);
+				auto* diag = diagnostics_.load(std::memory_order_acquire);
+				const bool should_trace = diag
+					&& diag->is_tracing_enabled()
+					&& (++diagnostics_counter_ % diagnostics_sample_rate_.load(std::memory_order_relaxed) == 0);
 				const bool need_timing = use_time_tag_ || should_trace;
 
 				std::uint64_t job_id = 0;
@@ -668,9 +751,8 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 					dequeued_event.system_timestamp = std::chrono::system_clock::now();
 					dequeued_event.thread_id = std::this_thread::get_id();
 					dequeued_event.worker_id = worker_id_;
-					dequeued_event.wait_time = std::chrono::duration_cast<std::chrono::nanoseconds>(
-						dequeued_event.timestamp - enqueue_time);
-					diagnostics_->record_event(dequeued_event);
+					dequeued_event.wait_time = calculate_wait_time(dequeued_event.timestamp, enqueue_time);
+					diag->record_event(dequeued_event);
 				}
 
 				std::chrono::steady_clock::time_point job_start;
@@ -680,18 +762,16 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 					current_job_start_time_ = job_start;
 				}
 
-				// Associate the job with its source queue for potential re-submission
-				current_job->set_job_queue(local_queue);
-
 				// Preserve explicit user cancellation tokens; attach worker token only if none set.
 				if (!current_job->has_cancellation_token())
 				{
 					current_job->set_cancellation_token(local_worker_token);
 				}
 
-				// Track currently executing job atomically for on_stop_requested()
-				current_job_.store(current_job.get(), std::memory_order_release);
-				current_job_guard job_guard{*this, current_job};
+				// Track currently executing job atomically for on_stop_requested() / inspection
+				job* const raw_job = current_job.get();
+				current_job_.store(raw_job, std::memory_order_release);
+				current_job_guard job_guard{*this, current_job, raw_job};
 
 				if (should_trace)
 				{
@@ -703,9 +783,8 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 					started_event.system_timestamp = std::chrono::system_clock::now();
 					started_event.thread_id = std::this_thread::get_id();
 					started_event.worker_id = worker_id_;
-					started_event.wait_time = std::chrono::duration_cast<std::chrono::nanoseconds>(
-						job_start - enqueue_time);
-					diagnostics_->record_event(started_event);
+					started_event.wait_time = calculate_wait_time(job_start, enqueue_time);
+					diag->record_event(started_event);
 				}
 
 				auto work_result = [&current_job]() -> common::VoidResult
@@ -758,12 +837,11 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 						failed_event.system_timestamp = std::chrono::system_clock::now();
 						failed_event.thread_id = std::this_thread::get_id();
 						failed_event.worker_id = worker_id_;
-						failed_event.wait_time = std::chrono::duration_cast<std::chrono::nanoseconds>(
-							job_start - enqueue_time);
+						failed_event.wait_time = calculate_wait_time(job_start, enqueue_time);
 						failed_event.execution_time = std::chrono::nanoseconds(execution_duration_ns);
 						failed_event.error_code = work_result.error().code;
 						failed_event.error_message = work_result.error().message;
-						diagnostics_->record_event(failed_event);
+						diag->record_event(failed_event);
 					}
 
 					if (metrics_)
@@ -791,10 +869,9 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 					completed_event.system_timestamp = std::chrono::system_clock::now();
 					completed_event.thread_id = std::this_thread::get_id();
 					completed_event.worker_id = worker_id_;
-					completed_event.wait_time = std::chrono::duration_cast<std::chrono::nanoseconds>(
-						job_start - enqueue_time);
+					completed_event.wait_time = calculate_wait_time(job_start, enqueue_time);
 					completed_event.execution_time = std::chrono::nanoseconds(execution_duration_ns);
-					diagnostics_->record_event(completed_event);
+					diag->record_event(completed_event);
 				}
 
 				if (log_debug)
@@ -847,7 +924,7 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 				}
 			}
 
-			(void)local_queue->dequeue_batch_into(batch_buffer_, kBatchSize);
+			(void)local_queue->dequeue_batch_into(batch_buffer_, kBatchSize, worker_count);
 		}
 
 		if (last_error.has_value())
@@ -912,28 +989,42 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 		cancellation_token worker_token;
 		cancellation_token job_token;
 		bool has_job_token = false;
+		std::string job_name;
 
 		{
-			// Synchronize access to worker_cancellation_token_ and current_job_ (Issue #225)
 			std::lock_guard<std::mutex> lock(queue_mutex_);
 			worker_token = worker_cancellation_token_;
+		}
 
+		{
+			std::lock_guard<std::mutex> inspect_lock(current_job_mutex_);
 			auto* job_ptr = current_job_.load(std::memory_order_acquire);
-			if (job_ptr != nullptr)
+			if (job_ptr != nullptr && job_ptr != kInspectingJobSentinel &&
+			    current_job_.compare_exchange_strong(
+			        job_ptr, kInspectingJobSentinel,
+			        std::memory_order_acq_rel,
+			        std::memory_order_acquire))
 			{
 				job_token = job_ptr->get_cancellation_token();
 				has_job_token = true;
 
 				if (context_.is_logging_enabled(common::interfaces::log_level::debug))
 				{
-					context_.log(common::interfaces::log_level::debug,
-					            formatter::format("Cancellation requested for job: {} on worker {}",
-					                            job_ptr->get_name(), worker_id_));
+					job_name = job_ptr->get_name();
 				}
+
+				current_job_.store(job_ptr, std::memory_order_release);
 			}
 		}
 
-		// Invoke cancellation callbacks outside queue_mutex_
+		if (has_job_token && !job_name.empty())
+		{
+			context_.log(common::interfaces::log_level::debug,
+			            formatter::format("Cancellation requested for job: {} on worker {}",
+			                            job_name, worker_id_));
+		}
+
+		// Invoke cancellation callbacks outside locks
 		worker_token.cancel();
 		if (has_job_token)
 		{
@@ -971,9 +1062,13 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 
 	std::optional<diagnostics::job_info> thread_worker::get_current_job_info() const noexcept
 	{
-		std::lock_guard<std::mutex> lock(queue_mutex_);
+		std::lock_guard<std::mutex> inspect_lock(current_job_mutex_);
 		auto* job_ptr = current_job_.load(std::memory_order_acquire);
-		if (job_ptr == nullptr)
+		if (job_ptr == nullptr || job_ptr == kInspectingJobSentinel ||
+		    !current_job_.compare_exchange_strong(
+		        job_ptr, kInspectingJobSentinel,
+		        std::memory_order_acq_rel,
+		        std::memory_order_acquire))
 		{
 			return std::nullopt;
 		}
@@ -986,14 +1081,13 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 		info.enqueue_time = job_ptr->get_enqueue_time();
 		info.executed_by = std::this_thread::get_id();
 
+		current_job_.store(job_ptr, std::memory_order_release);
+
 		auto now = std::chrono::steady_clock::now();
 		info.execution_time = std::chrono::duration_cast<std::chrono::nanoseconds>(
-			now - current_job_start_time_
+			now - info.start_time
 		);
-		// Calculate wait time from enqueue to start
-		info.wait_time = std::chrono::duration_cast<std::chrono::nanoseconds>(
-			current_job_start_time_ - job_ptr->get_enqueue_time()
-		);
+		info.wait_time = calculate_wait_time(info.start_time, info.enqueue_time);
 
 		return info;
 	}

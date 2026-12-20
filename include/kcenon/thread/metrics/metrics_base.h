@@ -81,7 +81,7 @@ struct BaseSnapshot {
  * @see ThreadPoolMetrics
  * @see EnhancedThreadPoolMetrics
  */
-class MetricsBase {
+class alignas(64) MetricsBase {
 public:
     /**
      * @brief Virtual destructor for proper cleanup in derived classes.
@@ -249,33 +249,33 @@ protected:
     MetricsBase& operator=(MetricsBase&&) = delete;
 
     // =========================================================================
-    // Protected Members (accessible to derived classes)
+    // Protected Members (packed by writer role to eliminate false sharing)
     // =========================================================================
 
     /**
-     * @brief Counter for submitted tasks (cache-line aligned to avoid false sharing).
+     * @brief Counter for submitted tasks (producer cache line, shares line 0 with vptr).
      */
-    alignas(64) std::atomic<std::uint64_t> tasks_submitted_{0};
+    std::atomic<std::uint64_t> tasks_submitted_{0};
 
     /**
-     * @brief Counter for successfully executed tasks (cache-line aligned).
+     * @brief Counter for successfully executed tasks (consumer cache line).
      */
     alignas(64) std::atomic<std::uint64_t> tasks_executed_{0};
 
     /**
-     * @brief Counter for failed tasks (cache-line aligned).
+     * @brief Counter for failed tasks (shares consumer cache line).
      */
-    alignas(64) std::atomic<std::uint64_t> tasks_failed_{0};
+    std::atomic<std::uint64_t> tasks_failed_{0};
 
     /**
-     * @brief Accumulated busy time in nanoseconds (cache-line aligned).
+     * @brief Accumulated busy time in nanoseconds (shares consumer cache line).
      */
-    alignas(64) std::atomic<std::uint64_t> total_busy_time_ns_{0};
+    std::atomic<std::uint64_t> total_busy_time_ns_{0};
 
     /**
-     * @brief Accumulated idle time in nanoseconds (cache-line aligned).
+     * @brief Accumulated idle time in nanoseconds (shares consumer cache line).
      */
-    alignas(64) std::atomic<std::uint64_t> total_idle_time_ns_{0};
+    std::atomic<std::uint64_t> total_idle_time_ns_{0};
 };
 
 } // namespace kcenon::thread::metrics
