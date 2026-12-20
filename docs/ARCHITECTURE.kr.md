@@ -1,7 +1,7 @@
 ---
 doc_id: "THR-ARCH-001"
 doc_title: "thread_system 아키텍처"
-doc_version: "1.1.0"
+doc_version: "2.0.0"
 doc_date: "2026-12-20"
 doc_status: "Released"
 project: "thread_system"
@@ -44,62 +44,55 @@ thread_system은 고성능 멀티스레드 애플리케이션 개발을 위한 �
 
 ```
 thread_system/
-├── core/                  # 핵심 로직
-│   ├── thread_base.h      # 기본 스레드 추상화
-│   ├── thread_pool.h      # 작업 기반 스레드 풀
-│   └── typed_thread_pool.h # 타입 안전 스레드 풀
-├── interfaces/            # 공개 인터페이스
-│   └── i_executor.h       # 실행자 인터페이스
-├── queues/                # 동시성 큐
-│   ├── mpmc_queue.h       # Multi-Producer Multi-Consumer
-│   ├── spsc_queue.h       # Single-Producer Single-Consumer
-│   └── adaptive_queue.h   # 적응형 큐
-├── sync/                  # 동기화 원시 타입
-│   ├── spinlock.h
-│   ├── rw_lock.h
-│   └── hazard_pointer.h
-├── services/              # 서비스 인프라
-│   ├── service_registry.h
-│   └── service_base.h
-├── adapters/              # 통합 어댑터
-│   ├── common_executor_adapter.h  # IExecutor 어댑터
-│   └── logger_system_adapter.h    # ILogger 어댑터
-├── dag/                   # DAG 스케줄링
-│   ├── dag_job.h          # 의존성이 있는 작업
-│   ├── dag_job_builder.h  # Fluent 빌더
-│   ├── dag_scheduler.h    # DAG 실행기
-│   └── dag_config.h       # 설정
-├── stealing/              # NUMA 인식 work stealing
-│   ├── numa_topology.h    # NUMA 감지
-│   ├── numa_work_stealer.h # NUMA 인식 stealer
-│   ├── enhanced_work_stealing_config.h
-│   ├── enhanced_steal_policy.h
-│   ├── work_stealing_stats.h
-│   ├── work_affinity_tracker.h
-│   └── steal_backoff_strategy.h
-├── scaling/               # 오토스케일링
-│   ├── autoscaler.h       # 스케일링 오케스트레이터
-│   ├── autoscaling_policy.h # 정책 설정
-│   └── scaling_metrics.h  # 메트릭 및 결정
-├── diagnostics/           # 관찰성
-│   ├── thread_pool_diagnostics.h # 메인 진단 API
-│   ├── health_status.h    # 건강 검사
-│   ├── bottleneck_report.h # 병목 감지
-│   ├── execution_event.h  # 이벤트 추적
-│   ├── job_info.h         # 작업 메타데이터
-│   └── thread_info.h      # 워커 메타데이터
-└── utilities/             # 유틸리티
-    └── job_traits.h
+├── include/kcenon/thread/          # 공개 및 내부 헤더
+│   ├── thread_pool.h               # 표준 thread_pool 통합 헤더
+│   ├── typed_thread_pool.h         # typed_thread_pool 통합 헤더
+│   ├── forward.h                   # 전방 선언
+│   ├── core/                       # thread_base, thread_pool, job, job_queue,
+│   │                               # safe_hazard_pointer, cancellation_token,
+│   │                               # sync_primitives, service_registry
+│   ├── queue/                      # adaptive_job_queue, queue_factory
+│   ├── lockfree/                   # lockfree_job_queue (내부 세그먼트 MPMC),
+│   │                               # work_stealing_deque
+│   ├── concurrent/                 # detail::concurrent_queue
+│   ├── interfaces/                 # scheduler_interface, queue_capabilities_interface,
+│   │                               # thread_context, service_container
+│   ├── adapters/                   # common_executor_adapter, job_queue_adapter
+│   ├── dag/                        # dag_job, dag_job_builder, dag_scheduler, dag_config
+│   ├── stealing/                   # numa_topology, numa_work_stealer, backoff, affinity
+│   ├── scaling/                    # autoscaler, autoscaling_policy, scaling_metrics
+│   ├── diagnostics/                # thread_pool_diagnostics, health_status, bottleneck
+│   ├── metrics/                    # enhanced_metrics, latency_histogram, counters
+│   ├── policies/                   # sync/bound/overflow 정책, policy_queue
+│   ├── pool_policies/              # autoscaling, circuit_breaker, work_stealing 정책
+│   ├── resilience/                 # protected_job
+│   ├── di/                         # common::di service_registration
+│   ├── concepts/                   # C++20 스레드 도메인 콘셉트
+│   └── utils/                      # convert_string, span, formatter, when_helpers
+└── src/                            # 컴파일 대상 라이브러리 및 C++20 모듈
+    ├── core/                       # job_queue, thread_base, cancellation, hazard_pointer
+    ├── impl/                       # thread_pool, thread_worker, typed_pool 구현
+    ├── lockfree/                   # 256슬롯 세그먼트 FAAArrayQueue + segment_pool
+    ├── queue/                      # adaptive_job_queue, queue_factory
+    ├── dag/                        # DAG 스케줄러 구현
+    ├── stealing/                   # NUMA 토폴로지 및 work stealer 구현
+    ├── scaling/                    # 오토스케일러 백그라운드 모니터
+    ├── diagnostics/                # 진단 및 병목 감지기
+    ├── metrics/                    # 히스토그램 및 슬라이딩 윈도우 백엔드
+    ├── pool_policies/              # 풀 정책 어댑터
+    ├── resilience/                 # protected_job 구현
+    ├── modules/                    # 선택적 C++20 모듈 유닛 (thread/core/queue.cppm)
+    └── utils/                      # 문자열 변환 유틸리티
 ```
 
 ### 의존성 다이어그램
 
 ```
-thread_system
+thread_system (Tier 1)
     │
-    ├─ common_system (Result<T>, IExecutor)
-    │
-    └─ C++ Standard Library (thread, mutex, atomic)
+    ├─ common_system (Tier 0: Result<T>, VoidResult, IExecutor, service_container)
+    ├─ simdutf 5.2.5 (유니코드 트랜스코딩)
+    └─ C++20 표준 라이브러리 (std::format, jthread, atomic, condition_variable)
 ```
 
 ---
@@ -166,23 +159,23 @@ thread_system
 
 ### 4. Queue Implementations
 
-#### mpmc_queue (Multi-Producer Multi-Consumer)
+#### `job_queue` (표준 뮤텍스 FIFO)
 
-**알고리즘**: Lock-free ring buffer
-**성능**: 2.1M ops/sec
-**사용 사례**: 고처리량 작업 큐
+**알고리즘**: `condition_variable` 대기 및 선택적 `max_size` 제한을 갖춘 뮤텍스 보호 `std::deque`
+**특징**: 정확한 `size()`, 원자적 `empty()`, 배치 enqueue/dequeue(`dequeue_batch_into`), `dequeue_wait_for()` 지원
+**사용 사례**: `thread_pool` 워커 실행, 경계 기반 배압 제어, 저경합 워크로드 (Xeon 6975P-C 1T 기준 66.78M pairs/s)
 
-#### spsc_queue (Single-Producer Single-Consumer)
+#### `detail::lockfree_job_queue` (내부 세그먼트 MPMC)
 
-**알고리즘**: Lock-free circular buffer
-**성능**: 3.5M ops/sec
-**사용 사례**: 파이프라인, 로그 버퍼
+**알고리즘**: 256슬롯 캐시라인 치환 세그먼트 FAAArrayQueue + 16-way 샤드 `segment_pool` + Safe Hazard Pointers (`#822`)
+**성능**: 20.00M pairs/s (1T), 11.20M–12.87M pairs/s (4T–16T, Intel Xeon 6975P-C)
+**사용 사례**: `adaptive_job_queue` 내부에서 사용하는 고경합 락프리 MPMC 큐
 
-#### adaptive_queue
+#### `adaptive_job_queue` (권장 공개 독립 실행 큐)
 
-**알고리즘**: Dynamic resizing queue
-**성능**: 1.5M ops/sec
-**사용 사례**: 가변 부하 시스템
+**알고리즘**: 정책 기반 동적 전환 (`accuracy_first`, `performance_first`, `balanced`, `manual`) 및 RAII `require_accuracy()` 가드
+**성능**: `performance_first` 모드 4T–16T 기준 13.08M–14.29M pairs/s (Intel Xeon 6975P-C)
+**사용 사례**: 정확한 뮤텍스 추적과 고경합 락프리 처리량 간 자동 전환이 필요한 가변 부하 시스템
 
 ---
 
@@ -310,15 +303,11 @@ Worker Thread Pool
 
 ### Task 라이프사이클
 
-```mermaid
-stateDiagram-v2
-    [*] --> Queued: enqueue()
-    Queued --> Running: worker picks
-    Running --> Completed: success
-    Running --> Failed: exception
-    Completed --> [*]
-    Failed --> [*]
-```
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/diagrams/task-lifecycle-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="./assets/diagrams/task-lifecycle.svg">
+  <img src="./assets/diagrams/task-lifecycle.svg" alt="thread_system 태스크 라이프사이클 상태 머신">
+</picture>
 
 ---
 
@@ -333,8 +322,8 @@ class thread_pool {
     // 오직 스레드 풀 관리만 담당
 };
 
-class mpmc_queue {
-    // 오직 동시성 큐 관리만 담당
+class adaptive_job_queue {
+    // 오직 적응형 동시성 큐 관리만 담당
 };
 ```
 
@@ -364,11 +353,10 @@ class thread_pool_executor_adapter : public common::interfaces::IExecutor {
 
 **구현**:
 ```cpp
-// Hazard pointer를 사용한 안전한 메모리 재사용
-template <typename T>
-class hazard_pointer {
-    std::atomic<T*> ptr;
-    // ABA 문제 방지
+// Safe Hazard Pointer를 사용한 안전한 메모리 재사용 (seq_cst protect/validate/scan)
+class safe_hazard_pointer_record {
+    std::array<std::atomic<void*>, 2> hazard_pointers_;
+    // ABA 방지 및 지연 segment_pool 회수
 };
 ```
 
@@ -464,6 +452,23 @@ struct alignas(64) WorkerThread {
 
 ---
 
+## 에코시스템 의존성
+
+`thread_system`은 14개 저장소 kcenon 에코시스템의 **Tier 1**에 위치하며 `common_system`(Tier 0) 위에 핵심 스레딩 프리미티브, DAG 스케줄링 및 락프리 MPMC 큐를 제공합니다.
+
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="./assets/diagrams/ecosystem-self-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="./assets/diagrams/ecosystem-self.svg">
+  <img src="./assets/diagrams/ecosystem-self.svg" alt="thread_system이 강조된 kcenon 14개 저장소 에코시스템 토폴로지">
+</picture>
+
+> **에코시스템 참조**:
+> [common_system](https://github.com/kcenon/common_system) — Tier 0: `IExecutor` 인터페이스, `Result<T>`
+> [logger_system](https://github.com/kcenon/logger_system) — Tier 2: 비동기 로깅 (선택적 `thread_system`)
+> [monitoring_system](https://github.com/kcenon/monitoring_system) — Tier 3: 메트릭 수집 (`thread_system` 필수)
+> [network_system](https://github.com/kcenon/network_system) — Tier 4: Zero-Asio 전송 계층 (`thread_system` 필수)
+> [ECOSYSTEM.md](ECOSYSTEM.md) — 전체 14개 저장소 의존성 표
+
 ## 참조
 
 - [Intel TBB](https://software.intel.com/content/www/us/en/develop/tools/threading-building-blocks.html)
@@ -472,6 +477,6 @@ struct alignas(64) WorkerThread {
 
 ---
 
-**작성일**: 2026-02-08
-**버전**: 1.0.0
+**작성일**: 2026-12-20
+**버전**: 2.0.0
 **작성자**: kcenon@naver.com

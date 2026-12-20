@@ -13,22 +13,22 @@
 
 `thread_system`은 [kcenon](https://github.com/kcenon) 에코시스템의 C++20 멀티스레딩 프레임워크로, 스레드 풀, 작업 큐, 해저드 포인터(hazard pointer), 협력적 취소(cooperative cancellation) 기능을 제공합니다. 릴리스 태그는 `vMAJOR.MINOR.PATCH` 형식을 사용하며 `v1.0.0` 루트 매니페스트와 CMake 프로젝트 버전은 모두 `1.0.0`입니다([docs/RELEASE_METADATA.md](docs/RELEASE_METADATA.md) 참조).
 
-벤치마크 스위트와 측정 방법론 및 수치는 [docs/BENCHMARKS.kr.md](docs/BENCHMARKS.kr.md)에서, CI 검증 및 테스트 지표는 [docs/PRODUCTION_QUALITY.kr.md](docs/PRODUCTION_QUALITY.kr.md)에서 별도로 관리합니다.
+벤치마크 스위트와 측정 방법론 및 수치는 [docs/BENCHMARKS.kr.md](docs/BENCHMARKS.kr.md) 및 [docs/performance/BASELINE.kr.md](docs/performance/BASELINE.kr.md)에서, CI 검증 및 테스트 지표는 [docs/PRODUCTION_QUALITY.kr.md](docs/PRODUCTION_QUALITY.kr.md)에서 별도로 관리합니다.
 
 ## 주요 기능
 
 - **스레드 풀**: `thread_pool`과 우선순위 기반 작업 라우팅을 지원하는 `typed_thread_pool`, 동적 워커 관리 및 `common_system` 기반 `kcenon::common::Result<T>` / `VoidResult` 오류 처리.
-- **큐 구현**: 두 가지 공개 큐 타입 — `job_queue`(뮤텍스 기반 FIFO, 블로킹 대기, 정확한 `size()`, 선택적 `max_size`)와 `adaptive_job_queue`(뮤텍스 및 내부 락프리 모드 전환). `thread_pool`은 워커를 `job_queue`에서 실행하며 `adaptive_job_queue`는 독립 실행 큐로 사용합니다([큐 선택 가이드](docs/advanced/QUEUE_SELECTION_GUIDE.md) 참조).
-- **동시성 프리미티브**: `hazard_pointer` / `safe_hazard_pointer` 메모리 회수, 계층형 `cancellation_token`, `service_registry` 및 워커 정책(스케줄링, 유휴 동작, CPU 친화도).
+- **큐 구현**: 두 가지 공개 큐 타입 — `job_queue`(뮤텍스 기반 FIFO, 블로킹 대기, 정확한 `size()`, 선택적 `max_size`)와 `adaptive_job_queue`(뮤텍스 및 내부 256슬롯 세그먼트 FAAArrayQueue `detail::lockfree_job_queue` 모드 전환). `thread_pool`은 워커를 `job_queue`에서 실행하며 `adaptive_job_queue`는 독립 실행 큐로 사용합니다([큐 선택 가이드](docs/advanced/QUEUE_SELECTION_GUIDE.md) 참조).
+- **동시성 프리미티브**: `safe_hazard_pointer` 메모리 회수, 계층형 `cancellation_token`, `service_registry` 및 워커 정책(스케줄링, 유휴 동작, CPU 친화도).
 - **C++20 모듈 (실험적)**: 선택적 `kcenon.thread` 모듈 타깃 (`THREAD_BUILD_MODULES=ON`, CMake 3.28+, Clang 16+ / GCC 14+ / MSVC 2022 17.4+).
 
-## 빠른 시작
+## 시작하기
 
 ### 요구사항
 
 | 의존성 | 버전 | 필수 | 비고 |
 |--------|------|------|------|
-| C++20 컴파일러 | GCC 13+ / Clang 17+ / Apple Clang / MSVC 2022+ | 예 | `std::format` 필수; 하위 의존 라이브러리도 GCC 13+ / Clang 17+ 요구 |
+| C++20 컴파일러 | GCC 13+ / Clang 17+ / Apple Clang 12+ / MSVC 19.30+ (2022+) | 예 | `std::format` 필수; 하위 의존 라이브러리도 GCC 13+ / Clang 17+ 요구 |
 | CMake | 3.20+ | 예 | C++20 모듈은 3.28+ 필요 |
 | [common_system](https://github.com/kcenon/common_system) | latest | 예 | 필수 Tier 0 의존성 (`Result<T>`, `IExecutor`, Concepts) |
 
@@ -47,7 +47,7 @@ find_package(thread_system CONFIG REQUIRED)
 target_link_libraries(your_target PRIVATE thread_system::thread_system)
 ```
 
-레지스트리는 현재 `0.3.2`를 제공하며, `v1.0.0`은 아래 `FetchContent` 방식으로 빌드합니다.
+HEAD 기준 소스 내 오버레이 [`vcpkg-ports/kcenon-thread-system/vcpkg.json`](vcpkg-ports/kcenon-thread-system/vcpkg.json)는 `1.0.0`을 선언하며, 공개된 [kcenon vcpkg 레지스트리](https://github.com/kcenon/vcpkg-registry)는 현재 `0.3.2#3`을 제공합니다. `v1.0.0` 빌드는 아래 `FetchContent` 방식이나 오버레이 포트를 사용하세요.
 
 ### 소스 빌드 및 FetchContent
 
@@ -137,7 +137,7 @@ int main() {
 | 옵션 | 기본값 | 설명 |
 |------|--------|------|
 | `KCENON_WITH_COMMON_SYSTEM` | `ON` | 필수 `common_system` 통합 |
-| `KCENON_WITH_LOGGER_SYSTEM` | `OFF` | 선택적 `logger_system` 통합 |
+| `KCENON_WITH_LOGGER_SYSTEM` | `OFF` | 선택적 폐기 예정 `logger_system` 통합 |
 | `THREAD_BUILD_INTEGRATION_TESTS` | `ON` | 통합 테스트 빌드 |
 | `THREAD_ENABLE_WORK_STEALING` | `OFF` | Work-stealing 스케줄러 활성화 |
 | `THREAD_BUILD_MODULES` | `OFF` | 실험적 C++20 모듈 타깃 빌드 |
@@ -149,18 +149,25 @@ int main() {
 
 `thread_system`은 14개 저장소 kcenon C++20 에코시스템의 **Tier 1**에 위치하며 `common_system`(Tier 0)에 의존합니다. 하위 소비자로 `monitoring_system`, `network_system`, `messaging_system`, `file_trans_system`, `pacs_system`, `pacs_bridge`(통합 모드), `dicom_viewer`(전이 의존) 및 선택적 소비자 `logger_system`, `database_system`이 있습니다.
 
+<picture>
+  <source media="(prefers-color-scheme: dark)" srcset="docs/assets/diagrams/ecosystem-self-dark.svg">
+  <source media="(prefers-color-scheme: light)" srcset="docs/assets/diagrams/ecosystem-self.svg">
+  <img src="docs/assets/diagrams/ecosystem-self.svg" alt="thread_system이 강조된 kcenon 14개 저장소 에코시스템 토폴로지">
+</picture>
+
 Linux(GCC/Clang), macOS(Apple Clang), Windows(MSVC) 환경에서 [ci.yml](.github/workflows/ci.yml)을 통해 빌드와 테스트가 실행되며, [valgrind.yml](.github/workflows/valgrind.yml)과 [coverage.yml](.github/workflows/coverage.yml)도 함께 운영됩니다. 새니타이저 제외 항목 및 게이트 규칙은 [docs/contributing/VERIFICATION_GATES.md](docs/contributing/VERIFICATION_GATES.md), 의존성 상세는 [docs/ECOSYSTEM.md](docs/ECOSYSTEM.md), 전체 14개 저장소 카탈로그는 [kcenon Ecosystem Overview](https://github.com/kcenon/common_system/blob/main/docs/ECOSYSTEM_OVERVIEW.md)를 참조하세요.
 
 ## 문서
 
 | 문서 | 설명 |
 |------|------|
-| [빠른 시작 가이드](docs/guides/QUICK_START.md) | 환경 설정, vcpkg 및 첫 빌드 |
-| [아키텍처](docs/advanced/ARCHITECTURE.kr.md) | 핵심 설계, 스레드 풀 및 내부 구조 |
-| [API 레퍼런스](docs/advanced/API_REFERENCE.kr.md) | 공개 클래스, 큐 및 오류 코드 |
+| [빠른 시작 가이드](docs/guides/QUICK_START.kr.md) | 환경 설정, vcpkg 및 첫 빌드 |
+| [아키텍처](docs/ARCHITECTURE.kr.md) | 핵심 설계, 스레드 풀 및 내부 구조 |
+| [API 레퍼런스](docs/API_REFERENCE.kr.md) | 공개 클래스, 큐 및 오류 코드 |
 | [주요 기능](docs/FEATURES.kr.md) | 상세 기능 개요 |
 | [큐 선택 가이드](docs/advanced/QUEUE_SELECTION_GUIDE.md) | `job_queue`와 `adaptive_job_queue` 선택 기준 |
 | [벤치마크](docs/BENCHMARKS.kr.md) | 재현 가능한 벤치마크 스위트 및 측정 결과 |
+| [성능 기준선](docs/performance/BASELINE.kr.md) | 인터리브 A/B 기준선 및 P0–P3 지표 |
 | [프로덕션 품질](docs/PRODUCTION_QUALITY.kr.md) | CI, 테스트, 커버리지 및 새니타이저 현황 |
 | [릴리스 메타데이터](docs/RELEASE_METADATA.md) | 태그 규칙 및 소스 내 포트 메타데이터 안내 |
 | [SOUP 준수](docs/SOUP.md) | IEC 62304 서드파티 소프트웨어 출처 |

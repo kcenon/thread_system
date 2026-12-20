@@ -3,10 +3,12 @@ doc_id: "THR-API-003"
 doc_title: "Thread System API Reference"
 doc_version: "1.0.0"
 doc_date: "2026-04-04"
-doc_status: "Released"
+doc_status: "Deprecated"
 project: "thread_system"
 category: "API"
 ---
+
+> **Deprecated / Archived**: Superseded by [docs/API_REFERENCE.kr.md](../../API_REFERENCE.kr.md).
 
 # Thread System API Reference
 

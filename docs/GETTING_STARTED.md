@@ -1,3 +1,13 @@
+---
+doc_id: "THR-GUID-034"
+doc_title: "Getting Started with thread_system"
+doc_version: "1.0.0"
+doc_date: "2026-12-20"
+doc_status: "Released"
+project: "thread_system"
+category: "GUID"
+---
+
 # Getting Started with thread_system
 
 A step-by-step guide to using `thread_system` -- from installation through thread

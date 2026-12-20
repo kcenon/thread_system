@@ -1,5 +1,5 @@
 ---
-doc_id: "THR-PERF-006a"
+doc_id: "THR-PERF-008"
 doc_title: "Thread System Performance Benchmarks"
 doc_version: "1.1.0"
 doc_date: "2026-12-20"
