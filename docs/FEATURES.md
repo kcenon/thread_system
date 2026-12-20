@@ -1,8 +1,8 @@
 ---
 doc_id: "THR-FEAT-002"
 doc_title: "Thread System Features"
-doc_version: "1.0.0"
-doc_date: "2026-04-04"
+doc_version: "1.1.0"
+doc_date: "2026-12-20"
 doc_status: "Released"
 project: "thread_system"
 category: "FEAT"
@@ -12,8 +12,8 @@ category: "FEAT"
 
 > **SSOT**: This document is the single source of truth for **Thread System Features**.
 
-**Version**: 1.0.0
-**Last Updated**: 2026-02-08
+**Version**: 1.1.0
+**Last Updated**: 2026-12-20
 **Language**: [English] | [한국어](FEATURES.kr.md)
 
 ---
@@ -318,10 +318,11 @@ public:
    - Performance metrics
 
 **Performance**:
-- **Throughput**: 1.16M jobs/second (10 workers, production workload)
-- **Latency**: ~77 ns per job scheduling
+- **CI Pool Throughput**: **3.05M–4.90M jobs/second** (`ubuntu-24.04` CI, post-P0–P3 optimizations; legacy v0.2 10-worker baseline: 1.16M jobs/s)
+- **Latency (P50)**: **0.27–0.35 μs** submission latency (`BM_EmptyJobSubmission/1`: `241–325 ns` in A/B medians)
+- **Segmented Lock-Free MPMC (4T–16T)**: **11.20M–12.87M pairs/second** (`detail::lockfree_job_queue`, Xeon 6975P-C; see [BENCHMARKS.md](BENCHMARKS.md))
 - **Memory**: <1 MB baseline overhead
-- **Scalability**: 96% efficiency up to 8 workers
+- **Scalability**: 96% efficiency up to 8 workers (Apple M1 reference)
 
 **Use Cases**:
 - General-purpose concurrent task execution
@@ -418,9 +419,10 @@ cmake -DTHREAD_ENABLE_WORK_STEALING=ON ..
 **Performance Benefits**:
 | Scenario | Without Stealing | With Stealing | Improvement |
 |----------|-----------------|---------------|-------------|
-| Uniform load | 1.16M jobs/s | 1.16M jobs/s | No regression |
+| Uniform load (v0.2 reference) | 1.16M jobs/s | 1.16M jobs/s | No regression |
 | Uneven (90/10) | ~800K jobs/s | >1.0M jobs/s | +25% |
 | Producer-consumer | ~900K jobs/s | >1.1M jobs/s | +22% |
+| Idle wakeup latency (P2 `#816`) | Fixed `sleep_for` polling | Event-driven `dequeue_wait_for()` | Immediate CV wakeup on enqueue |
 
 **Use Cases**:
 - Parallel algorithms with uneven work distribution

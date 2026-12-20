@@ -1,8 +1,8 @@
 ---
 doc_id: "THR-API-004"
 doc_title: "Thread System API Reference"
-doc_version: "1.0.0"
-doc_date: "2026-04-04"
+doc_version: "1.1.0"
+doc_date: "2026-12-20"
 doc_status: "Released"
 project: "thread_system"
 category: "API"
@@ -188,7 +188,7 @@ public:
 
 ### lockfree_job_queue Class
 
-Lock-free Multi-Producer Multi-Consumer (MPMC) job queue using the Michael-Scott algorithm.
+Lock-free Multi-Producer Multi-Consumer (MPMC) job queue using a 256-slot cache-line-permuted Segmented FAAArrayQueue recycled through a 16-way sharded `segment_pool` and safe hazard pointers.
 
 ```cpp
 class lockfree_job_queue : public scheduler_interface,

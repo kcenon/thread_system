@@ -1,8 +1,8 @@
 ---
 doc_id: "THR-GUID-010"
 doc_title: "Queue Selection Guide"
-doc_version: "1.0.0"
-doc_date: "2026-04-04"
+doc_version: "1.1.0"
+doc_date: "2026-12-20"
 doc_status: "Released"
 project: "thread_system"
 category: "GUID"
@@ -56,9 +56,9 @@ The default mutex-based FIFO queue. Best for most use cases.
 **Characteristics:**
 - Exact `size()` and `empty()` operations
 - Supports batch enqueue/dequeue
-- Supports blocking wait with `dequeue()`
+- Supports blocking wait with `dequeue()` and bounded timeout `dequeue_wait_for()`
 - Thread-safe with mutex protection
-- Throughput: ~300K ops/sec
+- Throughput (`queue_contention_benchmark`, Xeon 6975P-C): **66.78M pairs/s** (1T) / **3.81M–4.21M pairs/s** (4T–16T)
 
 **Use When:**
 - You need accurate monitoring metrics
@@ -81,13 +81,13 @@ auto exact_size = queue->size();  // Always exact
 > **Note**: `lockfree_job_queue` is now an internal implementation in `detail::` namespace.
 > Use `adaptive_job_queue` with `policy::performance_first` for maximum throughput.
 
-Lock-free MPMC queue using Michael-Scott algorithm with hazard pointers.
+Lock-free MPMC queue using a 256-slot cache-line-permuted Segmented FAAArrayQueue with a 16-way sharded `segment_pool` and safe hazard pointers.
 
 **Characteristics:**
-- 4x faster than mutex-based (~1.2M ops/sec)
-- Approximate `size()` (may drift under contention)
+- **~2.9–3.1x faster than `job_queue`** under 4T–16T contention (`11.20M–12.87M pairs/s` vs `3.81M–4.21M pairs/s` on Xeon 6975P-C)
+- Approximate `size()` (striped signed counters)
 - Non-atomic `empty()` (state may change after call)
-- Wait-free enqueue, lock-free dequeue
+- Lock-free enqueue and dequeue (bounded retry with strict `queue_busy` ownership preservation)
 - No blocking wait support
 
 **Recommended Usage:**
@@ -157,7 +157,7 @@ std::cout << "Mode switches: " << stats.mode_switches << "\n";
 
 | Feature | job_queue | lockfree_job_queue | adaptive_job_queue |
 |---------|-----------|--------------------|--------------------|
-| **Throughput** | ~300K/s | ~1.2M/s | Mode-dependent |
+| **Throughput (Xeon 6975P-C)** | 66.78M/s (1T), 3.81–4.21M/s (4–16T) | 20.00M/s (1T), 11.20–12.87M/s (4–16T) | Up to 13.08–14.29M/s (4–16T lock-free) |
 | **size() accuracy** | Exact | Approximate | Mode-dependent |
 | **empty() atomic** | Yes | No | Mode-dependent |
 | **Batch operations** | Yes | No | Mode-dependent |
@@ -170,19 +170,20 @@ std::cout << "Mode switches: " << stats.mode_switches << "\n";
 
 ## Performance Characteristics
 
-### Throughput by Contention Level
+### Throughput by Contention Level (`queue_contention_benchmark`, Xeon 6975P-C)
 
-| Contention | job_queue | lockfree_job_queue | Winner |
-|------------|-----------|--------------------|----|
-| Low (1-2 threads) | 96 ns/op | 320 ns/op | job_queue |
-| Medium (4 threads) | 150 ns/op | 320 ns/op | job_queue |
-| High (8+ threads) | 291 ns/op | 71 ns/op | lockfree (4x) |
+| Contention | job_queue | lockfree_job_queue | adaptive_job_queue (lock-free) | Winner |
+|------------|-----------|--------------------|--------------------------------|--------|
+| Low (1 thread) | **14.97 ns** (`66.78M/s`) | 49.99 ns (`20.00M/s`) | 92.85 ns (`10.77M/s`) | `job_queue` |
+| Medium (4 threads) | 839.50 ns (`3.81M/s`) | 352.64 ns (`11.20M/s`) | **295.62 ns** (`13.47M/s`) | Lock-free / Adaptive |
+| High (8 threads) | 951.10 ns (`4.21M/s`) | 354.97 ns (`12.35M/s`) | **314.45 ns** (`13.08M/s`) | Lock-free / Adaptive |
+| Extreme (16 threads) | 966.57 ns (`4.15M/s`) | 357.41 ns (`12.87M/s`) | **313.35 ns** (`14.29M/s`) | Lock-free / Adaptive |
 
 ### When Lock-Free Excels
 
-- 8+ concurrent producers/consumers
+- 4+ concurrent producers/consumers
 - High contention scenarios
-- Latency-sensitive applications
+- Latency-sensitive non-blocking applications
 - Real-time systems
 
 ### When Mutex Excels

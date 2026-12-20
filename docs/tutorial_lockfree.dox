@@ -19,8 +19,9 @@ beat them when contention is low.
 Thread System provides:
 - @c adaptive_job_queue — Auto-switches between mutex and lock-free modes based
   on observed contention. Use this by default.
-- @c lockfree_job_queue — Multi-producer / multi-consumer (MPMC) Michael-Scott
-  queue with hazard pointer reclamation.
+- @c lockfree_job_queue — Multi-producer / multi-consumer (MPMC) 256-slot
+  cache-line-permuted Segmented FAAArrayQueue with safe hazard pointer
+  reclamation and a 16-way sharded segment pool.
 - @c work_stealing_deque — Single-producer / multi-consumer Chase-Lev deque
   used by the work-stealing scheduler.
 - A single-producer / single-consumer (SPSC) ring buffer for the highest
@@ -80,20 +81,23 @@ Common pitfalls:
 
 @section tutorial_lf_perf Performance Characteristics
 
-Approximate behavior under typical x86_64 conditions (your numbers will vary):
+Approximate behavior measured on `queue_contention_benchmark` (Intel Xeon 6975P-C, 4 vCPU, Release; your hardware will vary):
 
 - **SPSC ring buffer**: Tens of nanoseconds per enqueue/dequeue when both
   endpoints stay hot in cache.
-- **Lockfree MPMC queue**: Roughly 100 to 300 ns per operation under moderate
-  contention; degrades gracefully as producers/consumers scale.
-- **Mutex-based job_queue**: Comparable to lockfree at low contention, slower
-  beyond about 4 contending threads.
-- **Adaptive job queue**: Adds a small overhead (single atomic load) over the
-  underlying mode, but avoids the worst case in either direction.
+- **Segmented Lockfree MPMC queue**: ~50 ns at 1 thread (20.00M pairs/s) and
+  ~353–357 ns under 4–16 contending threads (11.20M–12.87M pairs/s), ~2.9–3.1x
+  faster than mutex-based @c job_queue at 4+ threads.
+- **Mutex-based job_queue**: Fastest uncontended (~15 ns / 66.78M pairs/s at 1
+  thread with exact @c size()), slower under multi-thread contention (~840–967 ns
+  at 4–16 threads).
+- **Adaptive job queue**: Automatically selects the best mode; reaches ~296–314 ns
+  (13.08M–14.29M pairs/s) in lock-free mode across 4–16 threads.
 
 Memory:
-- Lock-free queues hold extra retired nodes until reclamation runs. Expect a
-  small per-thread overhead proportional to the retire list threshold.
+- Lock-free queues recycle 256-slot segments through a 16-way sharded segment
+  pool guarded by safe hazard pointers (@c retire_pinned()), avoiding per-job node
+  heap allocations.
 - SPSC ring buffers preallocate the full capacity; choose the size carefully.
 
 When in doubt, run the @c benchmarks/queue_benchmark target on your target
