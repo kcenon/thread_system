@@ -18,6 +18,32 @@
 
 using namespace utility_module;
 
+namespace
+{
+	inline auto cpu_pause_hint() noexcept -> void
+	{
+		#if defined(_MSC_VER)
+			#if defined(_M_IX86) || defined(_M_X64)
+				_mm_pause();
+			#elif defined(_M_ARM) || defined(_M_ARM64)
+				__yield();
+			#else
+				std::this_thread::yield();
+			#endif
+		#elif defined(__GNUC__) || defined(__clang__)
+			#if defined(__x86_64__) || defined(__i386__)
+				__builtin_ia32_pause();
+			#elif defined(__aarch64__) || defined(__arm__)
+				__asm__ __volatile__("yield");
+			#else
+				std::this_thread::yield();
+			#endif
+		#else
+			std::this_thread::yield();
+		#endif
+	}
+} // namespace
+
 /**
  * @file thread_worker.cpp
  * @brief Implementation of worker thread for thread pool execution.
@@ -269,7 +295,8 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 		return nullptr;
 	}
 
-	// Apply exponential backoff between steal attempts
+	// Spin briefly with CPU pause hints before sleeping on backoff to keep
+	// work-stealing responsive without immediate context-switch penalties.
 	for (std::size_t attempt = 0; attempt < policy_.max_steal_attempts; ++attempt)
 	{
 		job* stolen = steal_function_(worker_id_);
@@ -278,11 +305,18 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 			return std::unique_ptr<job>(stolen);
 		}
 
-		// Exponential backoff
-		if (attempt > 0)
+		if (attempt + 1 < policy_.max_steal_attempts)
 		{
-			auto backoff = policy_.steal_backoff * (1 << (attempt - 1));
-			std::this_thread::sleep_for(backoff);
+			if (attempt < 2)
+			{
+				cpu_pause_hint();
+			}
+			else
+			{
+				const auto shift = std::min<std::size_t>(attempt - 2, 10);
+				auto backoff = policy_.steal_backoff * (std::size_t{1} << shift);
+				std::this_thread::sleep_for(backoff);
+			}
 		}
 	}
 
@@ -493,7 +527,13 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 				}
 
 				is_idle_.store(true, std::memory_order_relaxed);
-				std::this_thread::sleep_for(policy_.idle_sleep_duration);
+				auto waited = local_queue->dequeue_wait_for(policy_.idle_sleep_duration);
+				if (waited.is_ok())
+				{
+					is_idle_.store(false, std::memory_order_relaxed);
+					batch_buffer_.push_back(std::move(waited.value()));
+					return true;
+				}
 				return false;
 			}
 
@@ -551,25 +591,7 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 					}
 
 					// CPU pause hint to reduce contention and power consumption
-					#if defined(_MSC_VER)
-						#if defined(_M_IX86) || defined(_M_X64)
-							_mm_pause();
-						#elif defined(_M_ARM) || defined(_M_ARM64)
-							__yield();
-						#else
-							std::this_thread::yield();
-						#endif
-					#elif defined(__GNUC__) || defined(__clang__)
-						#if defined(__x86_64__) || defined(__i386__)
-							__builtin_ia32_pause();
-						#elif defined(__aarch64__) || defined(__arm__)
-							__asm__ __volatile__("yield");
-						#else
-							std::this_thread::yield();
-						#endif
-					#else
-						std::this_thread::yield();
-					#endif
+					cpu_pause_hint();
 				}
 
 				// Dekker re-check after releasing the spinner slot before sleeping on CV

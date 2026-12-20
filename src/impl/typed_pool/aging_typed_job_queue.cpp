@@ -15,6 +15,13 @@ namespace kcenon::thread
 		: config_(std::move(config))
 		, stats_start_time_(std::chrono::steady_clock::now())
 	{
+		if constexpr (kUseFixedQueues)
+		{
+			for (auto& q : fast_queues_)
+			{
+				q = std::make_unique<queue_type>();
+			}
+		}
 	}
 
 	template <typename job_type>
@@ -281,16 +288,22 @@ namespace kcenon::thread
 			};
 		}
 
-		// Register for aging tracking
-		register_aging_job(value.get());
-
-		// Set max boost from config
+		// Set max boost and capture priority before moving into queue
 		value->set_max_boost(config_.max_priority_boost);
-
-		// Get the priority and enqueue to appropriate queue
 		auto priority = value->priority();
+		auto* raw_job = value.get();
+
+		// Register for aging tracking in O(1)
+		register_aging_job(raw_job);
+
+		// Enqueue to appropriate queue; unregister if enqueue fails to prevent dangling pointer
 		auto* queue = get_or_create_queue(priority);
-		return queue->enqueue(std::move(value));
+		auto result = queue->enqueue(std::move(value));
+		if (result.is_err())
+		{
+			unregister_aging_job(raw_job);
+		}
+		return result;
 	}
 
 	template <typename job_type>
@@ -303,6 +316,11 @@ namespace kcenon::thread
 		}
 
 		std::lock_guard lock(jobs_mutex_);
+		if (job->aging_index() != aging_typed_job_t<job_type>::kNotTrackedIndex)
+		{
+			return;
+		}
+		job->set_aging_index(aging_jobs_.size());
 		aging_jobs_.push_back(job);
 	}
 
@@ -316,12 +334,22 @@ namespace kcenon::thread
 		}
 
 		std::lock_guard lock(jobs_mutex_);
-		auto it = std::find(aging_jobs_.begin(), aging_jobs_.end(), job);
-		if (it != aging_jobs_.end())
+		const std::size_t idx = job->aging_index();
+		if (idx == aging_typed_job_t<job_type>::kNotTrackedIndex ||
+		    idx >= aging_jobs_.size() ||
+		    aging_jobs_[idx] != job)
 		{
-			*it = aging_jobs_.back();
-			aging_jobs_.pop_back();
+			return;
 		}
+
+		auto* last = aging_jobs_.back();
+		aging_jobs_[idx] = last;
+		if (last && last != job)
+		{
+			last->set_aging_index(idx);
+		}
+		aging_jobs_.pop_back();
+		job->set_aging_index(aging_typed_job_t<job_type>::kNotTrackedIndex);
 	}
 
 	template <typename job_type>
@@ -365,6 +393,15 @@ namespace kcenon::thread
 	template <typename job_type>
 	auto aging_typed_job_queue_t<job_type>::get_or_create_queue(const job_type& type) -> queue_type*
 	{
+		if constexpr (kUseFixedQueues)
+		{
+			const auto idx = static_cast<std::size_t>(type);
+			if (idx < fast_queues_.size())
+			{
+				return fast_queues_[idx].get();
+			}
+		}
+
 		{
 			std::shared_lock read_lock(queues_mutex_);
 			auto it = job_queues_.find(type);
@@ -379,6 +416,7 @@ namespace kcenon::thread
 		if (inserted)
 		{
 			it->second = std::make_unique<queue_type>();
+			has_fallback_queues_.store(true, std::memory_order_release);
 		}
 		return it->second.get();
 	}
@@ -460,6 +498,24 @@ namespace kcenon::thread
 			"thread_system"
 		};
 
+		if constexpr (kUseFixedQueues)
+		{
+			for (const auto& queue : fast_queues_)
+			{
+				if (queue)
+				{
+					auto result = queue->try_dequeue();
+					if (result.is_ok())
+					{
+						dequeued_result = std::move(result);
+						break;
+					}
+				}
+			}
+		}
+
+		if (dequeued_result.is_err() &&
+		    (!kUseFixedQueues || has_fallback_queues_.load(std::memory_order_acquire)))
 		{
 			std::shared_lock lock(queues_mutex_);
 
@@ -479,9 +535,10 @@ namespace kcenon::thread
 
 		if (dequeued_result.is_ok())
 		{
-			if (auto* aging_ptr = dynamic_cast<aging_typed_job_t<job_type>*>(dequeued_result.value().get()))
+			auto* raw = dequeued_result.value().get();
+			if (raw && raw->is_aging_job())
 			{
-				unregister_aging_job(aging_ptr);
+				unregister_aging_job(static_cast<aging_typed_job_t<job_type>*>(raw));
 			}
 		}
 
@@ -498,6 +555,21 @@ namespace kcenon::thread
 			"thread_system"
 		};
 
+		bool checked_fixed = false;
+		if constexpr (kUseFixedQueues)
+		{
+			const auto idx = static_cast<std::size_t>(priority);
+			if (idx < fast_queues_.size())
+			{
+				checked_fixed = true;
+				if (fast_queues_[idx])
+				{
+					result = fast_queues_[idx]->try_dequeue();
+				}
+			}
+		}
+
+		if (!checked_fixed)
 		{
 			std::shared_lock lock(queues_mutex_);
 
@@ -516,12 +588,15 @@ namespace kcenon::thread
 		}
 
 		auto dequeued_job = std::move(result.value());
-		if (auto* aging_ptr = dynamic_cast<aging_typed_job_t<job_type>*>(dequeued_job.get()))
+		if (dequeued_job && dequeued_job->is_aging_job())
 		{
-			unregister_aging_job(aging_ptr);
+			unregister_aging_job(static_cast<aging_typed_job_t<job_type>*>(dequeued_job.get()));
+			auto* typed_ptr = static_cast<typed_job_t<job_type>*>(
+				static_cast<aging_typed_job_t<job_type>*>(dequeued_job.release()));
+			return std::unique_ptr<typed_job_t<job_type>>(typed_ptr);
 		}
 
-		// Check dynamic_cast before releasing unique_ptr ownership to prevent leaks
+		// Fallback for non-aging typed jobs or plain jobs: check dynamic_cast before releasing ownership
 		if (auto* typed_ptr = dynamic_cast<typed_job_t<job_type>*>(dequeued_job.get()))
 		{
 			dequeued_job.release();
@@ -574,46 +649,89 @@ namespace kcenon::thread
 	template <typename job_type>
 	auto aging_typed_job_queue_t<job_type>::clear() -> void
 	{
-		std::unique_lock lock(queues_mutex_);
-
-		for (auto& [type, queue] : job_queues_)
+		// Untrack aging pointers before destroying queued job objects so
+		// concurrent apply_aging() cannot observe dangling pointers.
 		{
-			if (queue)
+			std::lock_guard jobs_lock(jobs_mutex_);
+			for (auto* tracked : aging_jobs_)
 			{
-				queue->clear();
+				if (tracked)
+				{
+					tracked->set_aging_index(aging_typed_job_t<job_type>::kNotTrackedIndex);
+				}
+			}
+			aging_jobs_.clear();
+		}
+
+		if constexpr (kUseFixedQueues)
+		{
+			for (const auto& queue : fast_queues_)
+			{
+				if (queue)
+				{
+					queue->clear();
+				}
 			}
 		}
 
+		if (!kUseFixedQueues || has_fallback_queues_.load(std::memory_order_acquire))
 		{
-			std::lock_guard jobs_lock(jobs_mutex_);
-			aging_jobs_.clear();
+			std::unique_lock lock(queues_mutex_);
+
+			for (auto& [type, queue] : job_queues_)
+			{
+				if (queue)
+				{
+					queue->clear();
+				}
+			}
 		}
 	}
 
 	template <typename job_type>
 	auto aging_typed_job_queue_t<job_type>::empty(const std::vector<job_type>& types) const -> bool
 	{
-		std::shared_lock lock(queues_mutex_);
-
-		for (const auto& type : types)
-		{
-			auto it = job_queues_.find(type);
-			if (it != job_queues_.end() && it->second && !it->second->empty())
-			{
-				return false;
-			}
-		}
-
-		return true;
+		return empty(utility_module::span<const job_type>(types.data(), types.size()));
 	}
 
 	template <typename job_type>
 	auto aging_typed_job_queue_t<job_type>::empty(utility_module::span<const job_type> types) const -> bool
 	{
+		bool needs_fallback = false;
+		if constexpr (kUseFixedQueues)
+		{
+			for (const auto& type : types)
+			{
+				const auto idx = static_cast<std::size_t>(type);
+				if (idx < fast_queues_.size())
+				{
+					if (fast_queues_[idx] && !fast_queues_[idx]->empty())
+					{
+						return false;
+					}
+				}
+				else
+				{
+					needs_fallback = true;
+				}
+			}
+			if (!needs_fallback || !has_fallback_queues_.load(std::memory_order_acquire))
+			{
+				return true;
+			}
+		}
+
 		std::shared_lock lock(queues_mutex_);
 
 		for (const auto& type : types)
 		{
+			if constexpr (kUseFixedQueues)
+			{
+				if (static_cast<std::size_t>(type) < fast_queues_.size())
+				{
+					continue;
+				}
+			}
 			auto it = job_queues_.find(type);
 			if (it != job_queues_.end() && it->second && !it->second->empty())
 			{
@@ -641,12 +759,26 @@ namespace kcenon::thread
 	{
 		stopped_.store(true);
 
-		std::unique_lock lock(queues_mutex_);
-		for (auto& [type, queue] : job_queues_)
+		if constexpr (kUseFixedQueues)
 		{
-			if (queue)
+			for (const auto& queue : fast_queues_)
 			{
-				queue->stop();
+				if (queue)
+				{
+					queue->stop();
+				}
+			}
+		}
+
+		if (!kUseFixedQueues || has_fallback_queues_.load(std::memory_order_acquire))
+		{
+			std::unique_lock lock(queues_mutex_);
+			for (auto& [type, queue] : job_queues_)
+			{
+				if (queue)
+				{
+					queue->stop();
+				}
 			}
 		}
 	}
@@ -654,14 +786,29 @@ namespace kcenon::thread
 	template <typename job_type>
 	auto aging_typed_job_queue_t<job_type>::size() const -> std::size_t
 	{
-		std::shared_lock lock(queues_mutex_);
 		std::size_t total = 0;
 
-		for (const auto& [type, queue] : job_queues_)
+		if constexpr (kUseFixedQueues)
 		{
-			if (queue)
+			for (const auto& queue : fast_queues_)
 			{
-				total += queue->size();
+				if (queue)
+				{
+					total += queue->size();
+				}
+			}
+		}
+
+		if (!kUseFixedQueues || has_fallback_queues_.load(std::memory_order_acquire))
+		{
+			std::shared_lock lock(queues_mutex_);
+
+			for (const auto& [type, queue] : job_queues_)
+			{
+				if (queue)
+				{
+					total += queue->size();
+				}
 			}
 		}
 
