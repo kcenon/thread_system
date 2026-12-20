@@ -831,3 +831,33 @@ TEST_F(WorkStealingDequeTest, BatchStealLargeCount) {
 
     EXPECT_EQ(deque.size(), 500);
 }
+
+TEST_F(WorkStealingDequeTest, StealBatchIntoReusesCapacityAndBoundsHalf) {
+    work_stealing_deque<int*> deque;
+    std::vector<int> values(100);
+    for (int i = 0; i < 100; ++i) {
+        values[i] = i;
+        deque.push(&values[i]);
+    }
+
+    std::vector<int*> buffer;
+    buffer.reserve(16);
+    const auto* initial_data = buffer.data();
+
+    // Bounded by max_count (8 < 100 / 2)
+    std::size_t stolen = deque.steal_batch_into(buffer, 8);
+    EXPECT_EQ(stolen, 8u);
+    ASSERT_EQ(buffer.size(), 8u);
+    EXPECT_EQ(buffer.data(), initial_data);
+    for (std::size_t i = 0; i < 8; ++i) {
+        EXPECT_EQ(*buffer[i], static_cast<int>(i));
+    }
+
+    // Reuse cleared buffer without reallocating
+    buffer.clear();
+    // Request more than half (current size 92 -> half is 46 < 100)
+    std::size_t stolen_half = deque.steal_batch_into(buffer, 100);
+    EXPECT_EQ(stolen_half, 46u);
+    EXPECT_EQ(buffer.size(), 46u);
+    EXPECT_EQ(deque.size(), 46u);
+}

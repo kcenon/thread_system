@@ -240,6 +240,15 @@ namespace kcenon::thread
 		 *   an error with code operation_canceled if the token is cancelled.
 		 */
 	[[nodiscard]] virtual auto do_work(void) -> common::VoidResult;
+
+	/**
+	 * @brief Indicates whether this job is an aging-tracked typed job.
+	 * @return @c true only for @c aging_typed_job_t instances.
+	 *
+	 * Used by @c aging_typed_job_queue_t on dequeue to avoid RTTI @c dynamic_cast
+	 * overhead on the hot path.
+	 */
+	[[nodiscard]] virtual auto is_aging_job() const noexcept -> bool { return false; }
 	
 	/**
 	 * @brief Sets a cancellation token that can be used to cancel the job.

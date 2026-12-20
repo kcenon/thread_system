@@ -585,3 +585,74 @@ TEST(aging_typed_job_queue_regression_test, base_job_enqueue_dequeue_no_leak)
 	EXPECT_EQ(live_count.load(), 0);
 	queue->stop();
 }
+
+// Phase P2 (#816): Verify O(1) swap-and-pop unregister and fixed-array queues at scale
+TEST(aging_typed_job_queue_regression_test, large_scale_enqueue_dequeue_and_clear)
+{
+	priority_aging_config config{
+		.enabled = true,
+		.aging_interval = std::chrono::milliseconds{25},
+		.priority_boost_per_interval = 1,
+		.max_priority_boost = 3
+	};
+	auto queue = std::make_shared<aging_typed_job_queue_t<job_types>>(config);
+	queue->start_aging();
+
+	constexpr int total_jobs = 10000;
+	const std::vector<job_types> all_types{
+		job_types::RealTime,
+		job_types::Batch,
+		job_types::Background
+	};
+
+	std::atomic<int> executed{0};
+	for (int i = 0; i < total_jobs; ++i)
+	{
+		const auto prio = all_types[static_cast<std::size_t>(i) % all_types.size()];
+		auto j = std::make_unique<aging_typed_job_t<job_types>>(
+			prio,
+			[&executed]() -> VoidResult {
+				executed.fetch_add(1, std::memory_order_relaxed);
+				return ok();
+			}
+		);
+		ASSERT_TRUE(queue->enqueue(std::move(j)).is_ok());
+	}
+
+	EXPECT_EQ(queue->size(), static_cast<std::size_t>(total_jobs));
+	EXPECT_FALSE(queue->empty(all_types));
+
+	int dequeued = 0;
+	while (true)
+	{
+		auto res = queue->dequeue(all_types);
+		if (res.is_err())
+		{
+			break;
+		}
+		ASSERT_TRUE(res.value()->do_work().is_ok());
+		++dequeued;
+	}
+
+	EXPECT_EQ(dequeued, total_jobs);
+	EXPECT_EQ(executed.load(), total_jobs);
+	EXPECT_EQ(queue->size(), 0u);
+	EXPECT_TRUE(queue->empty(all_types));
+
+	// Verify clear() untracks all remaining jobs before destroying them while aging is active
+	for (int i = 0; i < 500; ++i)
+	{
+		auto j = std::make_unique<aging_typed_job_t<job_types>>(
+			job_types::Background,
+			[]() -> VoidResult { return ok(); }
+		);
+		ASSERT_TRUE(queue->enqueue(std::move(j)).is_ok());
+	}
+	queue->clear();
+	queue->apply_aging();
+	EXPECT_EQ(queue->size(), 0u);
+	EXPECT_TRUE(queue->empty(all_types));
+
+	queue->stop();
+	queue->stop_aging();
+}

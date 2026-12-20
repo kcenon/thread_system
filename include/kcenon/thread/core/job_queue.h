@@ -25,6 +25,7 @@
 #include <kcenon/thread/interfaces/queue_capabilities_interface.h>
 #include <kcenon/thread/diagnostics/job_info.h>
 
+#include <chrono>
 #include <mutex>
 #include <deque>
 #include <vector>
@@ -168,6 +169,17 @@ namespace kcenon::thread
 		 * or the queue is stopped. Use try_dequeue() for non-blocking operation.
 		 */
 		[[nodiscard]] virtual auto dequeue(void) -> common::Result<std::unique_ptr<job>>;
+
+		/**
+		 * @brief Dequeues a job from the queue, waiting up to @p timeout if empty.
+		 * @param timeout Maximum duration to wait on the queue's condition variable.
+		 * @return A dequeued job, or an error when stopped or when @p timeout expires.
+		 *
+		 * Uses the same waiter and pending-wakeup accounting as @c dequeue() so
+		 * notifications wake blocked workers immediately instead of polling-sleeping.
+		 */
+		[[nodiscard]] auto dequeue_wait_for(std::chrono::nanoseconds timeout)
+			-> common::Result<std::unique_ptr<job>>;
 
 		/**
 		 * @brief Attempts to dequeue a job from the queue without blocking.

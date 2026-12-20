@@ -14,7 +14,9 @@
 #include "typed_job.h"
 #include "priority_aging_config.h"
 
+#include <cstddef>
 #include <functional>
+#include <limits>
 #include <string>
 
 namespace kcenon::thread
@@ -81,12 +83,29 @@ namespace kcenon::thread
 		aging_typed_job_t(aging_typed_job_t&&) noexcept = default;
 		auto operator=(aging_typed_job_t&&) noexcept -> aging_typed_job_t& = default;
 
+		static constexpr std::size_t kNotTrackedIndex = std::numeric_limits<std::size_t>::max();
+
 		/**
 		 * @brief Executes the job's work function.
 		 *
 		 * @return The result of executing the work function.
 		 */
 		[[nodiscard]] auto do_work() -> common::VoidResult override;
+
+		/**
+		 * @brief Returns true so queues can identify aging jobs without dynamic_cast.
+		 */
+		[[nodiscard]] auto is_aging_job() const noexcept -> bool override { return true; }
+
+		/**
+		 * @brief Returns the intrusive tracking index inside aging_typed_job_queue_t.
+		 */
+		[[nodiscard]] auto aging_index() const noexcept -> std::size_t { return aging_index_; }
+
+		/**
+		 * @brief Updates the intrusive tracking index (guarded by queue's jobs_mutex_).
+		 */
+		auto set_aging_index(std::size_t idx) noexcept -> void { aging_index_ = idx; }
 
 		/**
 		 * @brief Gets the aged priority information.
@@ -161,6 +180,7 @@ namespace kcenon::thread
 	private:
 		aged_priority<job_type> aged_priority_;
 		int max_boost_{3};
+		std::size_t aging_index_{kNotTrackedIndex};
 		std::function<common::VoidResult()> work_;
 	};
 

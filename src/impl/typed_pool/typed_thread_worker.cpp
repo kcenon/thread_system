@@ -68,21 +68,35 @@ namespace kcenon::thread
 			return common::ok(); // No queue available
 		}
 
-		// Dequeue a job matching the worker's priority levels
-		auto job_result = job_queue_->dequeue(types_);
-		if (job_result.is_err())
+		// Drain a bounded burst per wakeup to amortize worker loop and wakeup overhead
+		constexpr std::size_t kMaxBurst = 8;
+		for (std::size_t processed = 0; processed < kMaxBurst; ++processed)
 		{
-			return common::ok(); // No job available or error occurred
+			if (processed > 0 && is_stop_requested())
+			{
+				break;
+			}
+
+			auto job_result = job_queue_->dequeue(types_);
+			if (job_result.is_err())
+			{
+				break; // No job available
+			}
+
+			auto job = std::move(job_result.value());
+			if (!job)
+			{
+				continue;
+			}
+
+			auto work_result = job->do_work();
+			if (work_result.is_err())
+			{
+				return work_result;
+			}
 		}
 
-		auto job = std::move(job_result.value());
-		if (!job)
-		{
-			return common::ok(); // No job to process
-		}
-
-		// Execute the job
-		return job->do_work();
+		return common::ok();
 	}
 
 	// Explicit template instantiation for job_types

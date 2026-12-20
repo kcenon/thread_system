@@ -383,6 +383,71 @@ namespace kcenon::thread
 		return value;  // Return moved job (caller takes ownership)
 	}
 
+	auto job_queue::dequeue_wait_for(std::chrono::nanoseconds timeout)
+		-> common::Result<std::unique_ptr<job>>
+	{
+		std::unique_ptr<job> value;
+		bool should_chain_notify = false;
+		{
+			std::unique_lock<std::mutex> lock(mutex_);
+
+			if (queue_.empty() && !stop_.load() && timeout > std::chrono::nanoseconds::zero())
+			{
+				const auto deadline = std::chrono::steady_clock::now() + timeout;
+				struct waiter_guard
+				{
+					std::size_t& waiters;
+					std::size_t& pending;
+					~waiter_guard()
+					{
+						--waiters;
+						if (pending > waiters)
+						{
+							pending = waiters;
+						}
+					}
+				};
+				++waiters_;
+				waiter_guard guard{waiters_, pending_wakeups_};
+				while (queue_.empty() && !stop_.load())
+				{
+					if (condition_.wait_until(lock, deadline) == std::cv_status::timeout)
+					{
+						if (!queue_.empty() && pending_wakeups_ > 0)
+						{
+							--pending_wakeups_;
+						}
+						break;
+					}
+					if (pending_wakeups_ > 0)
+					{
+						--pending_wakeups_;
+					}
+				}
+			}
+
+			if (queue_.empty())
+			{
+				return common::error_info{
+					static_cast<int>(error_code::queue_empty),
+					"there are no jobs to dequeue",
+					"thread_system"
+				};
+			}
+
+			value = std::move(queue_.front());
+			queue_.pop_front();
+			should_chain_notify = check_notify_locked(queue_.size());
+		}
+
+		if (should_chain_notify)
+		{
+			condition_.notify_one();
+		}
+
+		return value;
+	}
+
 	/**
 	 * @brief Attempts to dequeue a job without blocking (non-blocking operation).
 	 *
