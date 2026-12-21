@@ -43,7 +43,7 @@ jobs:
   # Debug coverage remains in all three sanitizer jobs below.
   build:
     name: ${{ matrix.os }} / ${{ matrix.compiler }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner || matrix.os }}
     timeout-minutes: 30
 
     strategy:
@@ -57,7 +57,9 @@ jobs:
           - os: ubuntu-24.04
             compiler: clang
             triplet: x64-linux
+          # Keep matrix.os as macos-latest for ruleset check names while pinning runner to macos-15.
           - os: macos-latest
+            runner: macos-15
             compiler: clang
             triplet: arm64-osx
           # Windows 2022 has MSVC 19.3x+ with full std::format support
@@ -136,9 +138,9 @@ jobs:
       id: vcpkg-installed
       with:
         path: ${{ github.workspace }}/vcpkg_installed
-        key: ${{ runner.os }}-${{ matrix.compiler }}-vcpkg-installed-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}
+        key: ${{ matrix.runner || matrix.os }}-${{ matrix.compiler }}-vcpkg-installed-${{ matrix.triplet }}-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}
         restore-keys: |
-          ${{ runner.os }}-${{ matrix.compiler }}-vcpkg-installed-${{ matrix.triplet }}-
+          ${{ matrix.runner || matrix.os }}-${{ matrix.compiler }}-vcpkg-installed-${{ matrix.triplet }}-
 
     - name: Install vcpkg dependencies (Unix)
       if: runner.os != 'Windows' && steps.vcpkg-installed.outputs.cache-hit != 'true'
