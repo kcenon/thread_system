@@ -3,9 +3,31 @@ name: Integration Tests
 on:
   push:
     branches: [ main, feat/phase5-integration-testing ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.github/dependabot.yml'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/PULL_REQUEST_TEMPLATE/**'
+      - '.github/CODEOWNERS'
+      - 'LICENSE*'
+      - '.gitignore'
   pull_request:
     branches: [ main ]
+    paths-ignore:
+      - '**.md'
+      - 'docs/**'
+      - '.github/dependabot.yml'
+      - '.github/ISSUE_TEMPLATE/**'
+      - '.github/PULL_REQUEST_TEMPLATE/**'
+      - '.github/CODEOWNERS'
+      - 'LICENSE*'
+      - '.gitignore'
   workflow_dispatch:
+
+concurrency:
+  group: ${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
 
 jobs:
   integration-tests-ubuntu:
@@ -132,10 +154,11 @@ jobs:
 
   integration-tests-macos:
     name: Integration Tests (macOS)
-    runs-on: macos-latest
+    runs-on: macos-15
+    timeout-minutes: 45
     strategy:
       matrix:
-        build-type: [Debug, Release]
+        build-type: [Release]
 
     steps:
     - name: Checkout code

@@ -17,13 +17,17 @@ concurrency:
 jobs:
   installed-abi:
     name: Installed ABI / ${{ matrix.os }} / jthread-${{ matrix.jthread }}
-    runs-on: ${{ matrix.os }}
+    runs-on: ${{ matrix.runner || matrix.os }}
     timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
         os: [ubuntu-24.04, macos-latest, windows-2022]
         jthread: ['ON', 'OFF']
+        include:
+          # Preserve required check-run names while pinning runner to macos-15.
+          - os: macos-latest
+            runner: macos-15
     steps:
       - uses: actions/checkout@v7
       - name: Checkout common worker consumer contract
