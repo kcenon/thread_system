@@ -56,7 +56,7 @@ jobs:
 
   sync:
     needs: verify-archive
-    uses: kcenon/common_system/.github/workflows/sync-vcpkg-registry.yml@00378c666bed76ff17d659d87f3a494fc58c90c0
+    uses: kcenon/common_system/.github/workflows/sync-vcpkg-registry.yml@31978e9039a4bc2efb929a014045b4445076cb3d
     with:
       port-name: kcenon-thread-system
       version: ${{ github.event.release.tag_name }}
