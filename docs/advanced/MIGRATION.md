@@ -20,12 +20,12 @@ category: "MIGR"
 - [v3.0.0 Migration (common_system)](#v300-migration-common_system)
 - [Overview](#overview)
 - [Migration Status](#migration-status)
-  - [Phase 1: Interface Extraction and Cleanup ✅ COMPLETE](#phase-1-interface-extraction-and-cleanup-complete)
-  - [Phase 2: Create New Repository Structure ✅ COMPLETE](#phase-2-create-new-repository-structure-complete)
-  - [Phase 3: Component Migration ✅ COMPLETE](#phase-3-component-migration-complete)
-  - [Phase 4: Integration Testing ✅ COMPLETE](#phase-4-integration-testing-complete)
+  - [Phase 1: Interface Extraction and Cleanup (COMPLETE)](#phase-1-interface-extraction-and-cleanup-complete)
+  - [Phase 2: Create New Repository Structure (COMPLETE)](#phase-2-create-new-repository-structure-complete)
+  - [Phase 3: Component Migration (COMPLETE)](#phase-3-component-migration-complete)
+  - [Phase 4: Integration Testing (COMPLETE)](#phase-4-integration-testing-complete)
   - [2025-09 Updates (Phase 2–3)](#2025-09-updates-phase-23)
-  - [Phase 5: Gradual Deployment 🔄 PENDING](#phase-5-gradual-deployment-pending)
+  - [Phase 5: Gradual Deployment (PENDING)](#phase-5-gradual-deployment-pending)
 - [Breaking Changes](#breaking-changes)
   - [API Changes](#api-changes)
   - [Build System Changes](#build-system-changes)
@@ -158,7 +158,7 @@ This document tracks the migration of the thread_system from a monolithic archit
 
 ## Migration Status
 
-### Phase 1: Interface Extraction and Cleanup ✅ COMPLETE
+### Phase 1: Interface Extraction and Cleanup (COMPLETE)
 
 **Completed Tasks:**
 - Verified existing interfaces (`logger_interface.h`, `monitoring_interface.h`) are properly isolated
@@ -185,7 +185,7 @@ This document tracks the migration of the thread_system from a monolithic archit
    - Updated to use new `thread_pool::start()` API (no worker count parameter)
    - Fixed namespace resolution for monitoring interface types
 
-### Phase 2: Create New Repository Structure ✅ COMPLETE
+### Phase 2: Create New Repository Structure (COMPLETE)
 
 **Completed Tasks:**
 - Created modular directory structure under `modular_structure/`
@@ -213,7 +213,7 @@ modular_structure/
 3. Comprehensive integration guides for logger and monitoring
 4. Backward compatibility support via target aliases
 
-### Phase 3: Component Migration ✅ COMPLETE
+### Phase 3: Component Migration (COMPLETE)
 
 **Completed Tasks:**
 - ✅ Moved all core components to modular structure
@@ -246,7 +246,7 @@ modular_structure/
    - Original project still builds without changes
    - All tests passing in both original and modular versions
 
-### Phase 4: Integration Testing ✅ COMPLETE
+### Phase 4: Integration Testing (COMPLETE)
 
 **Completed Tasks:**
 - ✅ Created comprehensive integration test suite
@@ -297,7 +297,7 @@ Action items for downstream integrations:
 - Job queue enqueue/dequeue operations function properly
 - Module uses C++20 std::format exclusively (no external format library dependency)
 
-### Phase 5: Gradual Deployment 🔄 PENDING
+### Phase 5: Gradual Deployment (PENDING)
 
 **Planned Tasks:**
 - Create migration guide for users

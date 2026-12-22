@@ -4,13 +4,39 @@ on:
   push:
     branches: [main]
   pull_request:
-    branches: [main]
+    branches: [main, develop]
   workflow_dispatch:
 
 permissions:
-  contents: write
+  contents: read
+
+concurrency:
+  group: documentation-pages-${{ github.ref }}
+  cancel-in-progress: false
 
 jobs:
   docs:
+    permissions:
+      contents: read
     uses: kcenon/common_system/.github/workflows/doxygen.yml@main
-    secrets: inherit
+    with:
+      publish-dir: ./documents/html
+      pages-artifact: true
+
+  deploy:
+    needs: docs
+    if: >-
+      github.repository == 'kcenon/thread_system' &&
+      github.ref == 'refs/heads/main' &&
+      (github.event_name == 'push' || github.event_name == 'workflow_dispatch')
+    permissions:
+      pages: write
+      id-token: write
+    runs-on: ubuntu-latest
+    environment:
+      name: github-pages
+      url: ${{ steps.deployment.outputs.page_url }}
+    steps:
+      - name: Deploy to GitHub Pages
+        id: deployment
+        uses: actions/deploy-pages@v5

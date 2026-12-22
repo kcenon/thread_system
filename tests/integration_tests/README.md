@@ -308,7 +308,7 @@ TEST_F(SystemFixture, MyIntegrationTest) {
 
 ## References
 
-- [Thread System Documentation](../docs/)
+- [Thread System Documentation](../../docs/)
 - [common_system PR #33](https://github.com/kcenon/common_system/pull/33) - Reference implementation
 - [Google Test Documentation](https://google.github.io/googletest/)
 
@@ -323,4 +323,4 @@ When adding new integration tests:
 
 ## License
 
-Apache-2.0 WITH LLVM-exception - See [LICENSE](../LICENSE) for details.
+Apache-2.0 WITH LLVM-exception - See [LICENSE](../../LICENSE) for details.

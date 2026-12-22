@@ -4,12 +4,16 @@ on:
   pull_request:
     paths:
       - 'docs/**'
-      - 'README.md'
-      - 'README.kr.md'
+      - '*.md'
+      - 'AGENTS.md'
       - 'CLAUDE.md'
+      - 'examples/**'
+      - 'benchmarks/**'
+      - 'tests/**'
       - 'scripts/readme_lint.py'
       - 'scripts/tests/test_readme_lint.py'
       - '.github/workflows/doc-audit.yml'
+  workflow_dispatch:
 
 permissions:
   contents: read
@@ -17,64 +21,6 @@ permissions:
 
 jobs:
   audit:
-    name: Documentation Audit
-    runs-on: ubuntu-latest
-    timeout-minutes: 10
-
-    steps:
-      - name: Checkout code
-        uses: actions/checkout@v7
-
-      - name: Set up Python
-        uses: actions/setup-python@v7
-        with:
-          python-version: '3.12'
-
-      - name: Test README policy
-        run: python3 -m unittest discover -s scripts/tests -p 'test_readme_lint.py'
-
-      - name: Lint README
-        run: python3 scripts/readme_lint.py README.md README.kr.md
-
-      - name: Install dependencies
-        run: pip install pyyaml
-
-      - name: Fetch audit tool
-        run: |
-          curl -sL https://github.com/kcenon/common_system/archive/refs/heads/main.tar.gz | \
-            tar xz --strip-components=1 -C "$RUNNER_TEMP" 'common_system-main/tools/doc-audit'
-          mv "$RUNNER_TEMP/tools/doc-audit" "$RUNNER_TEMP/doc_audit"
-
-      - name: Run audit (quick mode)
-        id: audit
-        run: |
-          python -m doc_audit . --quick --format markdown | tee audit-report.md
-          EXIT_CODE=${PIPESTATUS[0]}
-          echo "exit_code=$EXIT_CODE" >> "$GITHUB_OUTPUT"
-          exit $EXIT_CODE
-        env:
-          PYTHONPATH: ${{ runner.temp }}
-        continue-on-error: true
-
-      - name: Comment on PR
-        if: steps.audit.outputs.exit_code == '1'
-        uses: actions/github-script@v9
-        with:
-          script: |
-            const fs = require('fs');
-            const reportPath = 'audit-report.md';
-            if (!fs.existsSync(reportPath)) return;
-            const report = fs.readFileSync(reportPath, 'utf8');
-            if (!report.trim()) return;
-            await github.rest.issues.createComment({
-              owner: context.repo.owner,
-              repo: context.repo.repo,
-              issue_number: context.issue.number,
-              body: `## Documentation Audit Report\n\n${report}`
-            });
-
-      - name: Fail on critical findings
-        if: steps.audit.outputs.exit_code == '1'
-        run: |
-          echo "::error::Documentation audit found critical issues. See PR comment for details."
-          exit 1
+    uses: kcenon/common_system/.github/workflows/reusable-doc-audit.yml@main
+    with:
+      readme-files: 'README.md README.kr.md'
