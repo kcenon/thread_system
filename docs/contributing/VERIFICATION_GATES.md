@@ -31,7 +31,7 @@ and reviewers a single map of *what runs, when, and what a failure means*.
 | Valgrind | Valgrind memcheck | `.github/workflows/valgrind.yml` | `push` to `main`, `pull_request` to `main`, nightly `schedule`, `workflow_dispatch` | Memory leak / invalid access detection | Yes |
 | Static analysis | clang-tidy | `.github/workflows/static-analysis.yml` | `push` to `main`/`develop`/`phase-*`, `pull_request` to `main`/`develop` | Static lint of source headers/sources | Yes |
 | Coverage | gcov / lcov | `.github/workflows/coverage.yml` | `push` to `main`/`phase-*`, `pull_request` to `main` | Line/function coverage thresholds (see workflow `env`) | Yes |
-| Performance | Google Benchmark suite | `.github/workflows/performance-benchmarks.yml` | `push` to `main`/`phase-*`, `pull_request` to `main`, nightly `schedule`, `workflow_dispatch` | Throughput/latency regression tracking | No (trend signal) |
+| Performance | Google Benchmark suite | `.github/workflows/performance-regression.yml` | `push` to `main`/`develop`, `pull_request` to `main`/`develop`, `workflow_dispatch` | Throughput/latency A/B regression comparison | No (Track B soft gate) |
 
 > All file paths above are relative to the repository root and match the workflow
 > definitions verbatim. If a workflow trigger changes, update this table in the same PR.
