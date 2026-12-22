@@ -1,13 +1,23 @@
 name: Performance Regression
 
 on:
-  pull_request:
-    branches: [main]
+  push:
+    branches: [main, develop]
     paths:
       - 'include/**'
       - 'src/**'
       - 'tests/benchmarks/**'
       - 'CMakeLists.txt'
+      - 'cmake/**'
+      - '.github/workflows/performance-regression.yml'
+  pull_request:
+    branches: [main, develop]
+    paths:
+      - 'include/**'
+      - 'src/**'
+      - 'tests/benchmarks/**'
+      - 'CMakeLists.txt'
+      - 'cmake/**'
       - '.github/workflows/performance-regression.yml'
   workflow_dispatch:
 
@@ -20,13 +30,18 @@ jobs:
     uses: kcenon/common_system/.github/workflows/reusable-perf-regression.yml@main
     with:
       apt-packages: 'cmake ninja-build g++ libbenchmark-dev'
-      repetitions: 5
+      repetitions: 7
       threshold-pct: 10
+      det-threshold-pct: 2
+      confirmation-rerun: true
+      validate-schema: true
       comment-title: 'thread_system Performance A/B Report'
       setup-cmd: |
         git clone --depth 1 https://github.com/kcenon/common_system.git "$WORKSPACE_ROOT/common_system"
         cmake -B "$WORKSPACE_ROOT/build-common" -S "$WORKSPACE_ROOT/common_system" -G Ninja \
           -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_C_COMPILER=gcc \
+          -DCMAKE_CXX_COMPILER=g++ \
           -DCOMMON_BUILD_TESTS=OFF \
           -DCOMMON_BUILD_EXAMPLES=OFF \
           -DCOMMON_BUILD_BENCHMARKS=OFF \
@@ -36,8 +51,11 @@ jobs:
       build-cmd: |
         cmake -B "$BUILD_DIR" -G Ninja \
           -DCMAKE_BUILD_TYPE=Release \
+          -DCMAKE_C_COMPILER=gcc \
+          -DCMAKE_CXX_COMPILER=g++ \
           -DCMAKE_PREFIX_PATH="$WORKSPACE_ROOT/deps-install" \
           -DBUILD_WITH_COMMON_SYSTEM=ON \
+          -DTHREAD_BUILD_BENCHMARKS=ON \
           -DBUILD_BENCHMARKS=ON \
           -DBUILD_TESTING=OFF \
           -DBUILD_INTEGRATION_TESTS=OFF
@@ -45,7 +63,7 @@ jobs:
       run-cmd: |
         BIN="$(find "$BUILD_DIR" -type f -name gbench_thread_pool -perm -111 | head -n 1)"
         "$BIN" \
-          --benchmark_filter="^(BM_ThreadPoolCreation|BM_EmptyJobSubmission|BM_JobThroughput/[0-9]+/(0|1|10)$|BM_BatchJobSubmission|BM_ScalingEfficiency/[124]$)" \
+          --benchmark_filter="${PERF_FILTER:-^(BM_ThreadPoolCreation|BM_EmptyJobSubmission|BM_JobThroughput/[0-9]+/(0|1|10)$|BM_BatchJobSubmission|BM_ScalingEfficiency/[124]$)}" \
           --benchmark_format=json \
           --benchmark_out="$PERF_OUT" \
           --benchmark_min_time=0.1s

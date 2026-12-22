@@ -32,6 +32,7 @@ from __future__ import annotations
 import argparse
 import fnmatch
 import json
+import math
 import os
 import re
 import sys
@@ -314,6 +315,208 @@ def check_readme_parity(root: str, threshold: float) -> CheckResult:
     )
 
 
+def _has_source_files(directory: str) -> bool:
+    if not os.path.isdir(directory):
+        return False
+    exts = (".cpp", ".cc", ".cxx", ".c", ".h", ".hpp")
+    for _, dirnames, filenames in os.walk(directory):
+        if ".git" in dirnames:
+            dirnames.remove(".git")
+        for fn in filenames:
+            if fn.lower().endswith(exts):
+                return True
+    return False
+
+
+def _extract_pr_paths(workflow_text: str):
+    """Extract pull_request.paths entries if a pull_request paths filter is defined."""
+    lines = workflow_text.splitlines()
+    in_pr = False
+    pr_indent = -1
+    in_paths = False
+    paths_indent = -1
+    entries = []
+
+    for raw in lines:
+        stripped = raw.strip()
+        if not stripped or stripped.startswith("#"):
+            continue
+        indent = len(raw) - len(raw.lstrip(" "))
+
+        if not in_pr:
+            if re.match(r"^pull_request\s*:", stripped):
+                in_pr = True
+                pr_indent = indent
+            continue
+
+        if in_paths and (
+            indent < paths_indent
+            or (indent == paths_indent and not stripped.startswith("-"))
+        ):
+            return entries
+
+        if indent <= pr_indent and not stripped.startswith("-"):
+            in_pr = False
+            in_paths = False
+            continue
+
+        if not in_paths:
+            if re.match(r"^paths\s*:", stripped):
+                in_paths = True
+                paths_indent = indent
+                inline = stripped.split(":", 1)[1].strip()
+                if inline.startswith("[") and inline.endswith("]"):
+                    for part in inline[1:-1].split(","):
+                        tok = part.strip().strip("'\"")
+                        if tok:
+                            entries.append(tok)
+                    return entries
+            continue
+
+        if stripped.startswith("-"):
+            tok = stripped[1:].strip().strip("'\"")
+            if tok:
+                entries.append(tok)
+
+    return entries if in_paths else None
+
+
+def check_perf(root: str) -> CheckResult:
+    problems = []
+
+    # 1. Benchmark directory
+    bench_candidates = (
+        os.path.join(root, "benchmarks"),
+        os.path.join(root, "tests", "benchmarks"),
+        os.path.join(root, "tests", "bench"),
+    )
+    if not any(os.path.isdir(p) for p in bench_candidates):
+        problems.append(
+            "missing benchmark directory (expected benchmarks/, tests/benchmarks/, or tests/bench/)"
+        )
+
+    # 2. CMake benchmark option
+    cmake_files = [os.path.join(root, "CMakeLists.txt")]
+    for cmake_dir in (
+        os.path.join(root, "cmake"),
+        os.path.join(root, "cmake", "template"),
+    ):
+        if os.path.isdir(cmake_dir):
+            for fn in sorted(os.listdir(cmake_dir)):
+                if fn.endswith(".cmake"):
+                    cmake_files.append(os.path.join(cmake_dir, fn))
+    has_cmake_opt = False
+    for path in cmake_files:
+        text = _read_text(path)
+        if not text:
+            continue
+        if re.search(r"\b(?:[A-Z0-9_]+_)?BUILD_BENCHMARKS\b", text) or (
+            "kcenon_template_define_standard_options(" in text
+        ):
+            has_cmake_opt = True
+            break
+    if not has_cmake_opt:
+        problems.append(
+            "missing CMake benchmark toggle (<PREFIX>_BUILD_BENCHMARKS or BUILD_BENCHMARKS)"
+        )
+
+    # 3. CI A/B regression workflow
+    wf_dir = os.path.join(root, ".github", "workflows")
+    matching_wfs = []
+    if os.path.isdir(wf_dir):
+        for fn in sorted(os.listdir(wf_dir)):
+            if not fn.endswith((".yml", ".yaml")):
+                continue
+            full = os.path.join(wf_dir, fn)
+            text = _read_text(full)
+            if text and "reusable-perf-regression.yml" in text:
+                matching_wfs.append((fn, text))
+
+    if not matching_wfs:
+        problems.append("missing workflow referencing reusable-perf-regression.yml")
+    else:
+        src_has_files = _has_source_files(os.path.join(root, "src"))
+        for fn, text in matching_wfs:
+            m_rep = re.search(r"^\s*repetitions\s*:\s*(\d+)\b", text, re.MULTILINE)
+            if m_rep:
+                reps = int(m_rep.group(1))
+                if reps < 5:
+                    problems.append(
+                        "{}: repetitions ({}) < 5 (minimum 5, recommended 7)".format(
+                            fn, reps
+                        )
+                    )
+            pr_paths = _extract_pr_paths(text)
+            if pr_paths is not None and src_has_files:
+                if not any(
+                    p == "src" or p.startswith("src/") for p in pr_paths
+                ):
+                    problems.append(
+                        "{}: pull_request.paths omits 'src/**' despite src/ containing sources".format(
+                            fn
+                        )
+                    )
+
+    # 4. Performance documentation
+    required_docs = (
+        os.path.join("docs", "BENCHMARKS.md"),
+        os.path.join("docs", "performance", "BASELINE.md"),
+        os.path.join("docs", "performance", "BASELINE.kr.md"),
+    )
+    for rel in required_docs:
+        if not os.path.isfile(os.path.join(root, rel)):
+            problems.append("missing required performance doc: {}".format(rel))
+
+    # 5. Canonical baseline JSON (when present)
+    baseline_json = os.path.join(root, "docs", "performance", "baseline.ubuntu-24.04.json")
+    if os.path.isfile(baseline_json):
+        text = _read_text(baseline_json)
+        try:
+            data = json.loads(text or "")
+        except json.JSONDecodeError as exc:
+            problems.append("invalid baseline JSON ({}): {}".format(baseline_json, exc))
+        else:
+            benches = data.get("benchmarks") if isinstance(data, dict) else None
+            if not isinstance(benches, list) or not benches:
+                problems.append(
+                    "docs/performance/baseline.ubuntu-24.04.json must have non-empty 'benchmarks' list"
+                )
+            else:
+                for idx, item in enumerate(benches):
+                    if not isinstance(item, dict):
+                        problems.append(
+                            "baseline.ubuntu-24.04.json benchmarks[{}] must be an object".format(
+                                idx
+                            )
+                        )
+                        break
+                    name = item.get("name")
+                    rt = item.get("real_time")
+                    if not isinstance(name, str) or not name.strip():
+                        problems.append(
+                            "baseline.ubuntu-24.04.json benchmarks[{}].name must be a non-empty string".format(
+                                idx
+                            )
+                        )
+                        break
+                    if (
+                        not isinstance(rt, (int, float))
+                        or isinstance(rt, bool)
+                        or not math.isfinite(float(rt))
+                        or float(rt) < 0.0
+                    ):
+                        problems.append(
+                            "baseline.ubuntu-24.04.json benchmarks[{}].real_time must be a non-negative number".format(
+                                idx
+                            )
+                        )
+                        break
+
+    if problems:
+        return CheckResult("perf", False, "; ".join(problems))
+    return CheckResult("perf", True, "performance layout, CMake, CI, and docs valid")
+
+
 # --------------------------------------------------------------------------- #
 # CLI
 # --------------------------------------------------------------------------- #
@@ -324,6 +527,7 @@ CHECK_NAMES = [
     "layout",
     "artifacts",
     "readme-parity",
+    "perf",
 ]
 
 
@@ -398,6 +602,7 @@ def main(argv=None) -> int:
     run("layout", lambda: check_layout(root))
     run("artifacts", lambda: check_artifacts(root, args.artifact_glob))
     run("readme-parity", lambda: check_readme_parity(root, args.readme_threshold))
+    run("perf", lambda: check_perf(root))
 
     print("linting repository: {}".format(root))
     print(report.render())

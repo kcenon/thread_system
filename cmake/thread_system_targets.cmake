@@ -150,9 +150,10 @@ endfunction()
 # Add benchmarks (optional)
 ##################################################
 function(add_benchmarks_subdirectory)
-  option(BUILD_BENCHMARKS "Build performance benchmarks" OFF)
+  option(THREAD_BUILD_BENCHMARKS "Build performance benchmarks" OFF)
+  option(BUILD_BENCHMARKS "Build performance benchmarks (deprecated alias for THREAD_BUILD_BENCHMARKS)" OFF)
 
-  if(BUILD_BENCHMARKS)
+  if(THREAD_BUILD_BENCHMARKS OR BUILD_BENCHMARKS)
     if(EXISTS ${CMAKE_CURRENT_SOURCE_DIR}/tests/benchmarks)
       add_subdirectory(tests/benchmarks)
       message(STATUS "Added benchmarks subdirectory")
