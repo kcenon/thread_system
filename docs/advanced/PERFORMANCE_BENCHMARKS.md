@@ -10,8 +10,6 @@ category: "PERF"
 
 # Thread System Performance Benchmarks
 
-> **SSOT**: This document is the single source of truth for **Thread System Performance Benchmarks** (benchmark results and data).
-
 > **Language:** **English** | [한국어](PERFORMANCE.kr.md)
 
 > **See also**: [Performance Tuning](PERFORMANCE_TUNING.md) for optimization strategies, platform-specific guidance, and best practices.
