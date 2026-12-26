@@ -11,7 +11,7 @@
 
 ## Overview
 
-`thread_system` is a C++20 threading framework in the [kcenon](https://github.com/kcenon) ecosystem providing thread pools, job queues, hazard pointers, and cooperative cancellation. Release tags use `vMAJOR.MINOR.PATCH`; the `v1.0.0` root manifest and CMake project both declare `1.0.0` (see [docs/RELEASE_METADATA.md](docs/RELEASE_METADATA.md)).
+`thread_system` is a C++20 threading framework in the [kcenon](https://github.com/kcenon) ecosystem providing thread pools, job queues, hazard pointers, and cooperative cancellation. Release tags use `vMAJOR.MINOR.PATCH`; version `2.0.0` is staged in [VERSION](VERSION) (latest published release remains `v1.0.0`, see [docs/RELEASE_METADATA.md](docs/RELEASE_METADATA.md)).
 
 Benchmark suites, methodology, and measured figures are maintained separately in [docs/BENCHMARKS.md](docs/BENCHMARKS.md) and [docs/performance/BASELINE.md](docs/performance/BASELINE.md). CI validation and test metrics live in [docs/PRODUCTION_QUALITY.md](docs/PRODUCTION_QUALITY.md).
 
