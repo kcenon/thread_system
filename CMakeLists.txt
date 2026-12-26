@@ -11,8 +11,11 @@ cmake_minimum_required(VERSION 3.20)
 # The THREAD_BUILD_MODULES option is only available when using CMake 3.28 or later.
 
 # Define the project
+file(READ "${CMAKE_CURRENT_SOURCE_DIR}/VERSION" PROJECT_VERSION_RAW)
+string(STRIP "${PROJECT_VERSION_RAW}" PROJECT_VERSION_FULL)
+string(REGEX REPLACE "[-+].*$" "" PROJECT_VERSION "${PROJECT_VERSION_FULL}")
 project(thread_system
-    VERSION 1.0.0
+    VERSION ${PROJECT_VERSION}
     DESCRIPTION "High-performance C++20 multithreading framework"
     HOMEPAGE_URL "https://github.com/kcenon/thread_system"
     LANGUAGES CXX
@@ -243,7 +246,6 @@ if(THREAD_BUILD_MODULES)
         # Include directories for module target
         target_include_directories(thread_system_modules PUBLIC
             $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}/include>
-            $<BUILD_INTERFACE:${CMAKE_CURRENT_SOURCE_DIR}>
             $<INSTALL_INTERFACE:include>
         )
 

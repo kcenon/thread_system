@@ -7,7 +7,7 @@ import subprocess
 import sys
 
 CHECKS = {"conformance": "conformance_lint.py", "version-drift": "check_version_drift.py",
-          "tag-reality": "check_tag_reality.py"}
+          "version-consistency": "check_version_consistency.py", "tag-reality": "check_tag_reality.py"}
 
 
 def run_check(root, name, output, extra=(), strict=False, mode_override=None, script_root=None):

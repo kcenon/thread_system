@@ -20,10 +20,10 @@ This document describes the automated performance metrics system integrated into
 
 ### Components
 
-1. **Performance Benchmarks Workflow** (`.github/workflows/performance-benchmarks.yml`)
-   - Triggered on: push, pull_request, schedule (daily), manual dispatch
-   - Runs on: Ubuntu 22.04
-   - Build: Release mode with optimizations (-O3)
+1. **Performance Regression Workflow** (`.github/workflows/performance-regression.yml`)
+   - Triggered on: push, pull_request (`main`, `develop`), manual dispatch
+   - Runs on: Ubuntu 24.04 (GCC 13, 7 interleaved rounds)
+   - Build: Release mode with optimizations (`-O3 -DNDEBUG`)
 
 2. **Scripts**
    - `generate_performance_report.py`: Analyzes benchmark results and generates Markdown reports
@@ -32,9 +32,8 @@ This document describes the automated performance metrics system integrated into
    - `update_readme_performance.py`: Updates README.md with latest metrics
    - `generate_performance_dashboard.py`: Creates interactive HTML dashboard
 
-3. **Workflows**
-   - `performance-benchmarks.yml`: Main benchmark execution
-   - `update-readme-performance.yml`: README auto-update after successful benchmarks
+3. **Workflow**
+   - `performance-regression.yml`: Interleaved A/B regression comparison and baseline snapshots (`kcenon/common_system` reusable harness)
 
 ## Features
 
@@ -102,9 +101,9 @@ Interactive HTML dashboard published to GitHub Pages:
 
 **Manual**:
 ```bash
-# Via GitHub UI: Actions -> Performance Benchmarks -> Run workflow
+# Via GitHub UI: Actions -> Performance Regression -> Run workflow
 # Or using GitHub CLI:
-gh workflow run performance-benchmarks.yml
+gh workflow run performance-regression.yml
 ```
 
 ### Understanding Results
@@ -169,10 +168,9 @@ All scripts are in the `scripts/` directory:
 - Verify benchmark executables exist in `build/bin/`
 - Check workflow logs for errors
 
-**README not updating**:
-- Verify markers exist in README.md
-- Check `update-readme-performance.yml` workflow logs
-- Ensure main branch triggers workflow_run
+**Workflow unavailable or missing results**:
+- Verify benchmark build targets are enabled (`-DTHREAD_BUILD_BENCHMARKS=ON`)
+- Check `performance-regression.yml` workflow logs in GitHub Actions
 
 **Dashboard not showing**:
 - Verify GitHub Pages is enabled
@@ -248,7 +246,7 @@ Potential improvements:
 ## References
 
 - [BASELINE.md](../performance/BASELINE.md): Performance baseline specification
-- [Performance Benchmarks Workflow](../../.github/workflows/performance-benchmarks.yml)
+- [Performance Regression Workflow](../../.github/workflows/performance-regression.yml)
 - [GitHub Pages Dashboard](https://kcenon.github.io/thread_system/performance/)
 
 ## Support
