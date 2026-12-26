@@ -11,7 +11,7 @@
 
 ## 개요
 
-`thread_system`은 [kcenon](https://github.com/kcenon) 에코시스템의 C++20 멀티스레딩 프레임워크로, 스레드 풀, 작업 큐, 해저드 포인터(hazard pointer), 협력적 취소(cooperative cancellation) 기능을 제공합니다. 릴리스 태그는 `vMAJOR.MINOR.PATCH` 형식을 사용하며 `v1.0.0` 루트 매니페스트와 CMake 프로젝트 버전은 모두 `1.0.0`입니다([docs/RELEASE_METADATA.md](docs/RELEASE_METADATA.md) 참조).
+`thread_system`은 [kcenon](https://github.com/kcenon) 에코시스템의 C++20 멀티스레딩 프레임워크로, 스레드 풀, 작업 큐, 해저드 포인터(hazard pointer), 협력적 취소(cooperative cancellation) 기능을 제공합니다. 릴리스 태그는 `vMAJOR.MINOR.PATCH` 형식을 사용하며 [VERSION](VERSION)에 `2.0.0`이 준비 중입니다(최신 공개 릴리스는 `v1.0.0`, [docs/RELEASE_METADATA.md](docs/RELEASE_METADATA.md) 참조).
 
 벤치마크 스위트와 측정 방법론 및 수치는 [docs/BENCHMARKS.kr.md](docs/BENCHMARKS.kr.md) 및 [docs/performance/BASELINE.kr.md](docs/performance/BASELINE.kr.md)에서, CI 검증 및 테스트 지표는 [docs/PRODUCTION_QUALITY.kr.md](docs/PRODUCTION_QUALITY.kr.md)에서 별도로 관리합니다.
 

@@ -17,28 +17,30 @@ Given a version number `MAJOR.MINOR.PATCH`, increment the:
 
 ## Where the Version Lives
 
-The canonical version is declared in the top-level
-[`CMakeLists.txt`](CMakeLists.txt) via the CMake `project(... VERSION X.Y.Z)`
-command. This value is exposed at configure time as `PROJECT_VERSION` and is the
-authoritative version for the build, packaging, and install steps.
+The canonical version lives in the root [`VERSION`](VERSION) file (SSOT) under the
+unified ecosystem `2.0.0` Minor-Lockstep / Patch-Independent policy. The top-level
+[`CMakeLists.txt`](CMakeLists.txt) reads `VERSION`, strips any pre-release suffix,
+and passes the core numeric version to `project(... VERSION ${PROJECT_VERSION})`.
 
 The same version must be reflected in:
 
+- [`VERSION`](VERSION) — authoritative single-line SemVer file (SSOT)
 - [`CHANGELOG.md`](CHANGELOG.md) — a dated section per released version
-- The git release tag (e.g., `v1.0.0`)
+- The git release tag (e.g., `v2.0.0`)
 - The vcpkg manifest (`version-semver` field)
+- [`Doxyfile`](Doxyfile) (`PROJECT_NUMBER`)
 
-When bumping the version, update the `project(... VERSION ...)` line first; all
+When bumping the version, update [`VERSION`](VERSION) first; all
 other locations follow from it.
 
 ## Release Process
 
-1. Update the `VERSION` in `CMakeLists.txt` (`project(thread_system VERSION X.Y.Z ...)`).
+1. Update [`VERSION`](VERSION) to the target `X.Y.Z[-pre]`.
 2. Move the relevant entries in [`CHANGELOG.md`](CHANGELOG.md) from
    `[Unreleased]` into a new dated `[X.Y.Z]` section.
-3. Update the vcpkg manifest `version-semver` field to match.
-4. Create and push a git tag matching the version (`vX.Y.Z`) to trigger the
-   release workflow.
+3. Update `vcpkg.json` (`version-semver`, reset `port-version` to `0`) and `Doxyfile` (`PROJECT_NUMBER`).
+4. Verify consistency with `python3 scripts/check_version_consistency.py --root . --require-semver-key --require-changelog`.
+5. Promote `develop` to `main` via merge commit (Decision D2) and push an SSH-signed tag (`vX.Y.Z`) to trigger the release workflow.
 
 ## Pre-Release Versions
 
@@ -58,6 +60,7 @@ Pre-release builds use a SemVer suffix:
 
 ## Related Documents
 
-- [`CMakeLists.txt`](CMakeLists.txt) — authoritative `PROJECT_VERSION` (SSOT)
+- [`VERSION`](VERSION) — authoritative single-source-of-truth version file (SSOT)
+- [`CMakeLists.txt`](CMakeLists.txt) — reads `VERSION` into `PROJECT_VERSION`
 - [`CHANGELOG.md`](CHANGELOG.md) — record of all notable changes, following
   [Keep a Changelog](https://keepachangelog.com/en/1.1.0/)

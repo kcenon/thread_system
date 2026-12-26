@@ -7,9 +7,12 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+## [2.0.0] - 2026-12-26
+
 ### Added
 
 - `VERSIONING.md` documenting the SemVer policy, version SSOT, and release process ([#698](https://github.com/kcenon/thread_system/issues/698))
+- Adopt root `VERSION` SSOT, `check_version_consistency.py`, and reusable `release.yml` workflow under the unified `2.0.0` ecosystem release train.
 
 ### Changed
 

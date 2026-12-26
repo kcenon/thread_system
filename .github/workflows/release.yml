@@ -1,0 +1,17 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v[0-9]+.[0-9]+.[0-9]+*'
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    uses: kcenon/common_system/.github/workflows/release-template.yml@c7d9462bd1dec383368205e1dbbd2c470c72d8fc
+    with:
+      project-name: thread_system
+      vcpkg-enabled: true
+      cmake-configure-options: '-DBUILD_TESTING=ON'
