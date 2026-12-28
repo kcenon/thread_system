@@ -57,11 +57,6 @@ jobs:
           - os: ubuntu-24.04
             compiler: clang
             triplet: x64-linux
-          # Keep matrix.os as macos-latest for ruleset check names while pinning runner to macos-15.
-          - os: macos-latest
-            runner: macos-15
-            compiler: clang
-            triplet: arm64-osx
           # Windows 2022 has MSVC 19.3x+ with full std::format support
           # Note: Uses version-based detection (not compile tests) due to Ninja+MSVC flag issues
           - os: windows-2022
@@ -224,6 +219,93 @@ jobs:
       uses: actions/upload-artifact@v7
       with:
         name: build-${{ matrix.os }}-${{ matrix.compiler }}-logs
+        path: |
+          build/CMakeFiles/*.log
+          build/Testing/Temporary/
+          build/required-gtest-*/
+
+  # Keep literal required check name for Ruleset 24451294 while running macOS only on main targets.
+  build-macos:
+    name: macos-latest / clang
+    if: >-
+      github.ref == 'refs/heads/main' ||
+      (github.event_name == 'pull_request' && github.base_ref == 'main') ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 30
+
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v7
+      with:
+        submodules: recursive
+
+    - name: Install dependencies (macOS)
+      run: brew install ninja
+
+    - name: Set up compiler (Clang - macOS)
+      run: |
+        echo "CC=clang" >> $GITHUB_ENV
+        echo "CXX=clang++" >> $GITHUB_ENV
+
+    - name: Checkout common_system
+      uses: actions/checkout@v7
+      with:
+        repository: kcenon/common_system
+        path: common_system
+        token: ${{ secrets.GITHUB_TOKEN }}
+
+    - name: Setup vcpkg
+      uses: kcenon/common_system/.github/actions/setup-vcpkg@main
+      with:
+        extra-cache-key: 'thread-system'
+
+    - name: Cache vcpkg installed
+      uses: actions/cache@v6
+      id: vcpkg-installed
+      with:
+        path: ${{ github.workspace }}/vcpkg_installed
+        key: macos-15-clang-vcpkg-installed-arm64-osx-${{ hashFiles('vcpkg.json', 'vcpkg-configuration.json') }}
+        restore-keys: |
+          macos-15-clang-vcpkg-installed-arm64-osx-
+
+    - name: Install vcpkg dependencies (Unix)
+      if: steps.vcpkg-installed.outputs.cache-hit != 'true'
+      run: |
+        ${{ env.VCPKG_ROOT }}/vcpkg install --x-manifest-root=. --x-install-root=${{ github.workspace }}/vcpkg_installed --triplet arm64-osx
+
+    - name: Configure and Build (vcpkg - Unix)
+      id: build-vcpkg-unix
+      run: |
+        cmake -B build -G Ninja \
+          -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+          -DCMAKE_TOOLCHAIN_FILE="${{ env.CMAKE_TOOLCHAIN_FILE }}" \
+          -DKCENON_WITH_COMMON_SYSTEM=ON \
+          -DBUILD_TESTING=ON \
+          -DBUILD_INTEGRATION_TESTS=ON \
+          -DCMAKE_PREFIX_PATH="/usr;/usr/local" || {
+            echo "::error::CMake configuration failed"
+            cat build/CMakeFiles/CMakeError.log 2>/dev/null || echo "No error log found"
+            exit 1
+          }
+
+        cmake --build build --config RelWithDebInfo
+
+    - name: Test required suites
+      timeout-minutes: 20
+      shell: bash
+      run: |
+        required=(--require SmokeTests --require IntegrationTests --require PerformanceTests)
+        for name in utilities_unit thread_base_unit thread_pool_unit interfaces_unit typed_thread_pool_unit platform_test lockfree_test dag_unit diagnostics_unit stealing_unit core_unit; do
+          required+=(--require "$name")
+        done
+        python scripts/run_required_tests.py build --config RelWithDebInfo --gtest "${required[@]}"
+
+    - name: Upload build artifacts
+      if: failure()
+      uses: actions/upload-artifact@v7
+      with:
+        name: build-macos-latest-clang-logs
         path: |
           build/CMakeFiles/*.log
           build/Testing/Temporary/
