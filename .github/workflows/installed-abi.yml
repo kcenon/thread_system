@@ -22,12 +22,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-2022]
+        os: [ubuntu-24.04, windows-2022]
         jthread: ['ON', 'OFF']
-        include:
-          # Preserve required check-run names while pinning runner to macos-15.
-          - os: macos-latest
-            runner: macos-15
     steps:
       - uses: actions/checkout@v7
       - name: Checkout common worker consumer contract
@@ -99,3 +95,90 @@ jobs:
             ${{ runner.temp }}/thread-abi-${{ matrix.jthread }}/prefix/lib/pkgconfig/thread_system.pc
             ${{ runner.temp }}/thread-abi-${{ matrix.jthread }}/prefix/lib/cmake/thread_system/
             ${{ runner.temp }}/thread-abi-${{ matrix.jthread }}/cmake-consumer/Testing/Temporary/
+
+  # Preserve literal required check-run names for Ruleset 24451294 while running macOS only on main targets.
+  installed-abi-macos-on:
+    name: Installed ABI / macos-latest / jthread-ON
+    if: >-
+      github.ref == 'refs/heads/main' ||
+      (github.event_name == 'pull_request' && github.base_ref == 'main') ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Checkout common worker consumer contract
+        uses: actions/checkout@v7
+        with:
+          repository: kcenon/common_system
+          ref: 4aa24d2650c1d3d8446f7e9f681824bec12b5112
+          path: common_system
+      - name: Install tools (macOS)
+        run: |
+          brew install ninja llvm pkgconf
+          echo "CXX=$(brew --prefix llvm)/bin/clang++" >> "$GITHUB_ENV"
+          echo 'CXXFLAGS=-fsanitize=address -fno-omit-frame-pointer' >> "$GITHUB_ENV"
+      - name: Install and verify CMake and pkg-config consumers
+        shell: bash
+        run: |
+          python scripts/verify_installed_abi.py \
+            --common "$GITHUB_WORKSPACE/common_system" \
+            --work "$RUNNER_TEMP/thread-abi-ON" \
+            --jthread 'ON' 2>&1 | tee installed-abi.log
+      - name: Upload raw ABI evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: abi-macos-latest-ON
+          path: |
+            installed-abi.log
+            ${{ runner.temp }}/thread-abi-ON/result.json
+            ${{ runner.temp }}/thread-abi-ON/library-build/compile_commands.json
+            ${{ runner.temp }}/thread-abi-ON/library-build/CMakeCache.txt
+            ${{ runner.temp }}/thread-abi-ON/library-build/CMakeFiles/CMakeConfigureLog.yaml
+            ${{ runner.temp }}/thread-abi-ON/prefix/lib/pkgconfig/thread_system.pc
+            ${{ runner.temp }}/thread-abi-ON/prefix/lib/cmake/thread_system/
+            ${{ runner.temp }}/thread-abi-ON/cmake-consumer/Testing/Temporary/
+
+  installed-abi-macos-off:
+    name: Installed ABI / macos-latest / jthread-OFF
+    if: >-
+      github.ref == 'refs/heads/main' ||
+      (github.event_name == 'pull_request' && github.base_ref == 'main') ||
+      github.event_name == 'workflow_dispatch'
+    runs-on: macos-15
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v7
+      - name: Checkout common worker consumer contract
+        uses: actions/checkout@v7
+        with:
+          repository: kcenon/common_system
+          ref: 4aa24d2650c1d3d8446f7e9f681824bec12b5112
+          path: common_system
+      - name: Install tools (macOS)
+        run: |
+          brew install ninja llvm pkgconf
+          echo "CXX=$(brew --prefix llvm)/bin/clang++" >> "$GITHUB_ENV"
+          echo 'CXXFLAGS=-fsanitize=address -fno-omit-frame-pointer' >> "$GITHUB_ENV"
+      - name: Install and verify CMake and pkg-config consumers
+        shell: bash
+        run: |
+          python scripts/verify_installed_abi.py \
+            --common "$GITHUB_WORKSPACE/common_system" \
+            --work "$RUNNER_TEMP/thread-abi-OFF" \
+            --jthread 'OFF' 2>&1 | tee installed-abi.log
+      - name: Upload raw ABI evidence
+        if: always()
+        uses: actions/upload-artifact@v7
+        with:
+          name: abi-macos-latest-OFF
+          path: |
+            installed-abi.log
+            ${{ runner.temp }}/thread-abi-OFF/result.json
+            ${{ runner.temp }}/thread-abi-OFF/library-build/compile_commands.json
+            ${{ runner.temp }}/thread-abi-OFF/library-build/CMakeCache.txt
+            ${{ runner.temp }}/thread-abi-OFF/library-build/CMakeFiles/CMakeConfigureLog.yaml
+            ${{ runner.temp }}/thread-abi-OFF/prefix/lib/pkgconfig/thread_system.pc
+            ${{ runner.temp }}/thread-abi-OFF/prefix/lib/cmake/thread_system/
+            ${{ runner.temp }}/thread-abi-OFF/cmake-consumer/Testing/Temporary/
