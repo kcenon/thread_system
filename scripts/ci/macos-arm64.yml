@@ -1,0 +1,63 @@
+# Reviewed shell steps for isolated local macOS arm64 verification.
+jobs:
+  regression:
+    steps:
+      - name: Record macOS arm64 toolchain metadata
+        run: |
+          set -euo pipefail
+          sw_vers
+          clang++ --version | head -n 1
+          cmake --version | head -n 1
+          ninja --version
+
+      - name: Clone common_system dependency
+        run: |
+          set -euo pipefail
+          rm -rf common_system
+          git clone --depth 1 https://github.com/kcenon/common_system.git common_system
+
+      - name: Configure and build RelWithDebInfo with required test suites
+        run: |
+          set -euo pipefail
+          cmake -B build -G Ninja \
+            -DCMAKE_BUILD_TYPE=RelWithDebInfo \
+            -DCMAKE_C_COMPILER=/usr/bin/clang \
+            -DCMAKE_CXX_COMPILER=/usr/bin/clang++ \
+            -DKCENON_WITH_COMMON_SYSTEM=ON \
+            -DBUILD_TESTING=ON \
+            -DBUILD_INTEGRATION_TESTS=ON
+          cmake --build build --config RelWithDebInfo -j"$(sysctl -n hw.ncpu)"
+
+      - name: Run required GoogleTest suites
+        run: |
+          set -euo pipefail
+          required=(--require SmokeTests --require IntegrationTests --require PerformanceTests)
+          for name in utilities_unit thread_base_unit thread_pool_unit interfaces_unit typed_thread_pool_unit platform_test lockfree_test dag_unit diagnostics_unit stealing_unit core_unit; do
+            required+=(--require "$name")
+          done
+          python3 scripts/run_required_tests.py build --config RelWithDebInfo --gtest "${required[@]}"
+
+  installed_abi:
+    steps:
+      - name: Checkout common_system worker consumer contract
+        run: |
+          set -euo pipefail
+          rm -rf common_system
+          git init -q common_system
+          git -C common_system fetch --no-tags --depth=1 https://github.com/kcenon/common_system.git 4aa24d2650c1d3d8446f7e9f681824bec12b5112
+          git -C common_system checkout --detach FETCH_HEAD
+
+      - name: Verify installed ABI consumers (jthread ON and OFF)
+        run: |
+          set -euo pipefail
+          export CXX="/opt/homebrew/opt/llvm/bin/clang++"
+          export CXXFLAGS="-fsanitize=address -fno-omit-frame-pointer"
+          rm -rf "$RUNNER_TEMP/thread-abi-ON" "$RUNNER_TEMP/thread-abi-OFF"
+          python3 scripts/verify_installed_abi.py \
+            --common "$GITHUB_WORKSPACE/common_system" \
+            --work "$RUNNER_TEMP/thread-abi-ON" \
+            --jthread ON
+          python3 scripts/verify_installed_abi.py \
+            --common "$GITHUB_WORKSPACE/common_system" \
+            --work "$RUNNER_TEMP/thread-abi-OFF" \
+            --jthread OFF
