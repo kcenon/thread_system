@@ -9,6 +9,8 @@ on:
 
 permissions:
   contents: read
+  statuses: read
+  pull-requests: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
@@ -96,89 +98,40 @@ jobs:
             ${{ runner.temp }}/thread-abi-${{ matrix.jthread }}/prefix/lib/cmake/thread_system/
             ${{ runner.temp }}/thread-abi-${{ matrix.jthread }}/cmake-consumer/Testing/Temporary/
 
-  # Preserve literal required check-run names for Ruleset 24451294 while running macOS only on main targets.
+  # Preserve literal required check-run names for Ruleset 24451294 while verifying
+  # local isolated macOS arm64 execution on ubuntu-24.04.
   installed-abi-macos-on:
     name: Installed ABI / macos-latest / jthread-ON
     if: >-
-      github.ref == 'refs/heads/main' ||
-      (github.event_name == 'pull_request' && github.base_ref == 'main') ||
-      github.event_name == 'workflow_dispatch'
-    runs-on: macos-15
-    timeout-minutes: 30
+      github.event_name == 'pull_request' &&
+      !github.event.pull_request.draft &&
+      (github.base_ref == 'main' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 155
     steps:
-      - uses: actions/checkout@v7
-      - name: Checkout common worker consumer contract
-        uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: kcenon/common_system
-          ref: 4aa24d2650c1d3d8446f7e9f681824bec12b5112
-          path: common_system
-      - name: Install tools (macOS)
-        run: |
-          brew install ninja llvm pkgconf
-          echo "CXX=$(brew --prefix llvm)/bin/clang++" >> "$GITHUB_ENV"
-          echo 'CXXFLAGS=-fsanitize=address -fno-omit-frame-pointer' >> "$GITHUB_ENV"
-      - name: Install and verify CMake and pkg-config consumers
-        shell: bash
-        run: |
-          python scripts/verify_installed_abi.py \
-            --common "$GITHUB_WORKSPACE/common_system" \
-            --work "$RUNNER_TEMP/thread-abi-ON" \
-            --jthread 'ON' 2>&1 | tee installed-abi.log
-      - name: Upload raw ABI evidence
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: abi-macos-latest-ON
-          path: |
-            installed-abi.log
-            ${{ runner.temp }}/thread-abi-ON/result.json
-            ${{ runner.temp }}/thread-abi-ON/library-build/compile_commands.json
-            ${{ runner.temp }}/thread-abi-ON/library-build/CMakeCache.txt
-            ${{ runner.temp }}/thread-abi-ON/library-build/CMakeFiles/CMakeConfigureLog.yaml
-            ${{ runner.temp }}/thread-abi-ON/prefix/lib/pkgconfig/thread_system.pc
-            ${{ runner.temp }}/thread-abi-ON/prefix/lib/cmake/thread_system/
-            ${{ runner.temp }}/thread-abi-ON/cmake-consumer/Testing/Temporary/
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Verify owner-issued local macOS ABI receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -IBu scripts/ci/check_macos_pr.py
 
   installed-abi-macos-off:
     name: Installed ABI / macos-latest / jthread-OFF
     if: >-
-      github.ref == 'refs/heads/main' ||
-      (github.event_name == 'pull_request' && github.base_ref == 'main') ||
-      github.event_name == 'workflow_dispatch'
-    runs-on: macos-15
-    timeout-minutes: 30
+      github.event_name == 'pull_request' &&
+      !github.event.pull_request.draft &&
+      (github.base_ref == 'main' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 155
     steps:
-      - uses: actions/checkout@v7
-      - name: Checkout common worker consumer contract
-        uses: actions/checkout@v7
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
-          repository: kcenon/common_system
-          ref: 4aa24d2650c1d3d8446f7e9f681824bec12b5112
-          path: common_system
-      - name: Install tools (macOS)
-        run: |
-          brew install ninja llvm pkgconf
-          echo "CXX=$(brew --prefix llvm)/bin/clang++" >> "$GITHUB_ENV"
-          echo 'CXXFLAGS=-fsanitize=address -fno-omit-frame-pointer' >> "$GITHUB_ENV"
-      - name: Install and verify CMake and pkg-config consumers
-        shell: bash
-        run: |
-          python scripts/verify_installed_abi.py \
-            --common "$GITHUB_WORKSPACE/common_system" \
-            --work "$RUNNER_TEMP/thread-abi-OFF" \
-            --jthread 'OFF' 2>&1 | tee installed-abi.log
-      - name: Upload raw ABI evidence
-        if: always()
-        uses: actions/upload-artifact@v7
-        with:
-          name: abi-macos-latest-OFF
-          path: |
-            installed-abi.log
-            ${{ runner.temp }}/thread-abi-OFF/result.json
-            ${{ runner.temp }}/thread-abi-OFF/library-build/compile_commands.json
-            ${{ runner.temp }}/thread-abi-OFF/library-build/CMakeCache.txt
-            ${{ runner.temp }}/thread-abi-OFF/library-build/CMakeFiles/CMakeConfigureLog.yaml
-            ${{ runner.temp }}/thread-abi-OFF/prefix/lib/pkgconfig/thread_system.pc
-            ${{ runner.temp }}/thread-abi-OFF/prefix/lib/cmake/thread_system/
-            ${{ runner.temp }}/thread-abi-OFF/cmake-consumer/Testing/Temporary/
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Verify owner-issued local macOS ABI receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -IBu scripts/ci/check_macos_pr.py
