@@ -163,6 +163,18 @@ Before submitting a PR, ensure:
 
 For the full CI verification gate matrix (sanitizer, stress, integration, and release-blocking gates), see [CI Verification Gates](docs/contributing/VERIFICATION_GATES.md).
 
+### Local macOS Verification
+
+Ready same-repository PRs into `develop` and `develop -> main` promotions verify macOS arm64 suites locally via the trusted controller (`kcenon-ci`) outside this checkout:
+
+```bash
+kcenon-ci plan --repo thread_system --pr <number>
+kcenon-ci run --repo thread_system --pr <number> --merge-sha <reviewed-merge-sha> --publish
+kcenon-ci verify-cleanup
+```
+
+The read-only Linux verifier jobs in `.github/workflows/local-macos.yml` and `.github/workflows/installed-abi.yml` validate the owner-issued `kcenon/macos-isolated` commit status against the PR number, full merge commit SHA, and verified runner removal. Hosted macOS runners are reserved for `v*` release tags.
+
 ## Getting Help
 
 - Check [existing issues](https://github.com/kcenon/thread_system/issues)

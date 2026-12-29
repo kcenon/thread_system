@@ -57,11 +57,6 @@ jobs:
           - os: ubuntu-24.04
             compiler: clang
             triplet: x64-linux
-          # Keep matrix.os as macos-latest for ruleset check names while pinning runner to macos-15.
-          - os: macos-latest
-            runner: macos-15
-            compiler: clang
-            triplet: arm64-osx
           # Windows 2022 has MSVC 19.3x+ with full std::format support
           # Note: Uses version-based detection (not compile tests) due to Ninja+MSVC flag issues
           - os: windows-2022
@@ -228,6 +223,9 @@ jobs:
           build/CMakeFiles/*.log
           build/Testing/Temporary/
           build/required-gtest-*/
+
+  # macOS arm64 verification runs via local-macos.yml (job name: macos-latest / clang)
+  # and scripts/ci/macos-arm64.yml.
 
   # Phase 1: Sanitizer builds (failures block merge)
   sanitizer:

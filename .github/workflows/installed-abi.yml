@@ -9,6 +9,8 @@ on:
 
 permissions:
   contents: read
+  statuses: read
+  pull-requests: read
 
 concurrency:
   group: ${{ github.workflow }}-${{ github.event.pull_request.number || github.run_id }}
@@ -22,12 +24,8 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        os: [ubuntu-24.04, macos-latest, windows-2022]
+        os: [ubuntu-24.04, windows-2022]
         jthread: ['ON', 'OFF']
-        include:
-          # Preserve required check-run names while pinning runner to macos-15.
-          - os: macos-latest
-            runner: macos-15
     steps:
       - uses: actions/checkout@v7
       - name: Checkout common worker consumer contract
@@ -99,3 +97,41 @@ jobs:
             ${{ runner.temp }}/thread-abi-${{ matrix.jthread }}/prefix/lib/pkgconfig/thread_system.pc
             ${{ runner.temp }}/thread-abi-${{ matrix.jthread }}/prefix/lib/cmake/thread_system/
             ${{ runner.temp }}/thread-abi-${{ matrix.jthread }}/cmake-consumer/Testing/Temporary/
+
+  # Preserve literal required check-run names for Ruleset 24451294 while verifying
+  # local isolated macOS arm64 execution on ubuntu-24.04.
+  installed-abi-macos-on:
+    name: Installed ABI / macos-latest / jthread-ON
+    if: >-
+      github.event_name == 'pull_request' &&
+      !github.event.pull_request.draft &&
+      (github.base_ref == 'main' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 155
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Verify owner-issued local macOS ABI receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -IBu scripts/ci/check_macos_pr.py
+
+  installed-abi-macos-off:
+    name: Installed ABI / macos-latest / jthread-OFF
+    if: >-
+      github.event_name == 'pull_request' &&
+      !github.event.pull_request.draft &&
+      (github.base_ref == 'main' || github.event.pull_request.head.repo.full_name == github.repository)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 155
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+          sparse-checkout: scripts/ci
+      - name: Verify owner-issued local macOS ABI receipt
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: python3 -IBu scripts/ci/check_macos_pr.py
