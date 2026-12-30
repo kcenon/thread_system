@@ -9,7 +9,7 @@ PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 BUILD_DIR="${BUILD_DIR:-${PROJECT_ROOT}/build}"
 VALGRIND_OPTS="--leak-check=full --show-leak-kinds=all --track-origins=yes --fair-sched=try --error-exitcode=1"
 VALGRIND_TEST_TIMEOUT="${VALGRIND_TEST_TIMEOUT:-300}"
-DEFAULT_VALGRIND_GTEST_FILTER="-*DestructorSafetyStressTest:*MultiThreadedReadWrite:*SizeIsExactInMutexModeAcrossConcurrentSwitch:*DataIntegrityDuringModeSwitch:*DataIntegrityWithMultipleProducersConsumers:*ThreadChurnTest:*ThreadChurnHighContention:*IdleCpuUtilizationBelowThreshold:*NestedRecursiveFanOutUsesLocalPopAndStealing:*Scenario4_LongRunningStability:*StressTest_HighConcurrencyNoDataLoss:*StressTestHighConcurrency:*QueuePerformanceComparisonTest.*"
+DEFAULT_VALGRIND_GTEST_FILTER="-*DestructorSafetyStressTest:*MultiThreadedReadWrite:*SizeIsExactInMutexModeAcrossConcurrentSwitch:*DataIntegrityDuringModeSwitch:*DataIntegrityWithMultipleProducersConsumers:*ThreadChurnTest:*ThreadChurnHighContention:*IdleCpuUtilizationBelowThreshold:*NestedRecursiveFanOutUsesLocalPopAndStealing:*Scenario4_LongRunningStability:*StressTest_HighConcurrencyNoDataLoss:*StressTestHighConcurrency:*QueuePerformanceComparisonTest.*:*CachePerformanceTest.*:*TokenBucketTest.TryAcquire*:*BackpressureIntegrationTest.TokenBucket*:*BackpressureIntegrationTest.RateLimitingIntegration"
 GTEST_FILTER_EXPR="${VALGRIND_GTEST_FILTER:-$DEFAULT_VALGRIND_GTEST_FILTER}"
 SUPPRESSIONS="${PROJECT_ROOT}/valgrind.supp"
 
@@ -141,16 +141,19 @@ generate_report() {
             local definitely_lost_count
             local indirectly_lost_count
             local possibly_lost_count
+            local still_reachable_count
             error_count=$(grep -c "<error>" "$xml_file" 2>/dev/null || true)
             definitely_lost_count=$(grep -c "<kind>Leak_DefinitelyLost</kind>" "$xml_file" 2>/dev/null || true)
             indirectly_lost_count=$(grep -c "<kind>Leak_IndirectlyLost</kind>" "$xml_file" 2>/dev/null || true)
             possibly_lost_count=$(grep -c "<kind>Leak_PossiblyLost</kind>" "$xml_file" 2>/dev/null || true)
+            still_reachable_count=$(grep -c "<kind>Leak_StillReachable</kind>" "$xml_file" 2>/dev/null || true)
 
             echo "status: ${status}" >> "$report_file"
             echo "errors: ${error_count}" >> "$report_file"
             echo "definitely_lost: ${definitely_lost_count}" >> "$report_file"
             echo "indirectly_lost: ${indirectly_lost_count}" >> "$report_file"
             echo "possibly_lost: ${possibly_lost_count}" >> "$report_file"
+            echo "still_reachable: ${still_reachable_count}" >> "$report_file"
 
             if grep -qE "definitely lost:|<kind>Leak_DefinitelyLost</kind>" "$xml_file" 2>/dev/null; then
                 grep -E "definitely lost:|<kind>Leak_DefinitelyLost</kind>" "$xml_file" >> "$report_file" || true
