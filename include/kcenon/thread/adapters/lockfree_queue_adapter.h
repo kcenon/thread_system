@@ -183,6 +183,10 @@ public:
         return true;
     }
 
+    auto notify_waiter() -> void override {
+        parker_->notify_external_one();
+    }
+
     [[nodiscard]] auto get_capabilities() const -> queue_capabilities override {
         auto caps = queue_->get_capabilities();
         caps.supports_batch = true;

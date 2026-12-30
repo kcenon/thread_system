@@ -83,6 +83,10 @@ public:
         return queue_->dequeue_wait_for(timeout);
     }
 
+    auto notify_waiter() -> void override {
+        queue_->notify_waiter();
+    }
+
     [[nodiscard]] auto empty() const -> bool override {
         return queue_->empty();
     }

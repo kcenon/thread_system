@@ -614,6 +614,18 @@ namespace kcenon::thread
 		 */
 		auto remove_policy(const std::string& name) -> bool;
 
+		/**
+		 * @brief Configure worker behavior policy (including work-stealing settings).
+		 * @param policy Worker policy configuration applied to existing and future workers.
+		 */
+		void set_worker_policy(const worker_policy& policy);
+
+		/**
+		 * @brief Get the current worker policy configured on this pool.
+		 * @return Copy of the current worker policy.
+		 */
+		[[nodiscard]] auto get_worker_policy() const -> worker_policy;
+
 		// =========================================================================
 		// Diagnostics
 		// =========================================================================
@@ -832,6 +844,21 @@ namespace kcenon::thread
 		 * @brief Propagate current worker count to all registered workers (requires workers_mutex_).
 		 */
 		auto sync_worker_counts_locked() noexcept -> void;
+
+		struct stealing_coordinator;
+		std::unique_ptr<stealing_coordinator> steal_coordinator_;
+		std::atomic<bool> work_stealing_enabled_{false};
+
+		[[nodiscard]] auto ensure_stealing_coordinator_locked() -> stealing_coordinator&;
+		[[nodiscard]] auto try_enqueue_local(std::unique_ptr<job>& job) -> bool;
+		[[nodiscard]] auto try_enqueue_batch_local(
+		    std::vector<std::unique_ptr<job>>& jobs,
+		    common::VoidResult& out_result) -> bool;
+		auto wake_idle_worker() const noexcept -> void;
+		[[nodiscard]] auto make_steal_batch_function(std::size_t worker_id)
+		    -> std::function<std::size_t(std::size_t, std::vector<job*>&, std::size_t)>;
+		auto configure_worker_stealing_locked(thread_worker& worker) -> void;
+		auto rebuild_steal_table_locked() -> void;
 	};
 } // namespace kcenon::thread
 

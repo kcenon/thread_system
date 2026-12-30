@@ -180,6 +180,11 @@ public:
     [[nodiscard]] virtual auto reset_stop() -> bool {
         return false;
     }
+
+    /**
+     * @brief Wakes at most one waiter parked in @c dequeue_wait_for() without enqueueing.
+     */
+    virtual auto notify_waiter() -> void {}
 };
 
 } // namespace kcenon::thread

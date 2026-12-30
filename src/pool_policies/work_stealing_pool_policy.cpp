@@ -10,8 +10,10 @@ namespace kcenon::thread
 
 work_stealing_pool_policy::work_stealing_pool_policy(const worker_policy& config)
     : policy_(config)
-    , enabled_(config.enable_work_stealing)
+    , state_(std::make_shared<detail::work_stealing_shared_state>())
 {
+    state_->enabled.store(config.enable_work_stealing, std::memory_order_release);
+    state_->victim_selection.store(config.victim_selection, std::memory_order_release);
 }
 
 auto work_stealing_pool_policy::on_enqueue(job& j) -> common::VoidResult
@@ -40,12 +42,12 @@ auto work_stealing_pool_policy::get_name() const -> std::string
 
 auto work_stealing_pool_policy::is_enabled() const -> bool
 {
-    return enabled_.load(std::memory_order_acquire);
+    return state_->enabled.load(std::memory_order_acquire);
 }
 
 void work_stealing_pool_policy::set_enabled(bool enabled)
 {
-    enabled_.store(enabled, std::memory_order_release);
+    state_->enabled.store(enabled, std::memory_order_release);
     policy_.enable_work_stealing = enabled;
 }
 
@@ -57,17 +59,19 @@ auto work_stealing_pool_policy::get_policy() const -> const worker_policy&
 void work_stealing_pool_policy::set_policy(const worker_policy& config)
 {
     policy_ = config;
-    enabled_.store(config.enable_work_stealing, std::memory_order_release);
+    state_->enabled.store(config.enable_work_stealing, std::memory_order_release);
+    state_->victim_selection.store(config.victim_selection, std::memory_order_release);
 }
 
 auto work_stealing_pool_policy::get_steal_policy() const -> steal_policy
 {
-    return policy_.victim_selection;
+    return state_->victim_selection.load(std::memory_order_acquire);
 }
 
 void work_stealing_pool_policy::set_steal_policy(steal_policy policy)
 {
     policy_.victim_selection = policy;
+    state_->victim_selection.store(policy, std::memory_order_release);
 }
 
 auto work_stealing_pool_policy::get_max_steal_attempts() const -> std::size_t
@@ -92,28 +96,58 @@ void work_stealing_pool_policy::set_steal_backoff(std::chrono::microseconds back
 
 auto work_stealing_pool_policy::get_successful_steals() const -> std::uint64_t
 {
-    return successful_steals_.load(std::memory_order_acquire);
+    return state_->successful_steals.load(std::memory_order_acquire);
 }
 
 auto work_stealing_pool_policy::get_failed_steals() const -> std::uint64_t
 {
-    return failed_steals_.load(std::memory_order_acquire);
+    return state_->failed_steals.load(std::memory_order_acquire);
+}
+
+auto work_stealing_pool_policy::get_jobs_stolen() const -> std::uint64_t
+{
+    return state_->jobs_stolen.load(std::memory_order_acquire);
+}
+
+auto work_stealing_pool_policy::get_local_pops() const -> std::uint64_t
+{
+    return state_->local_pops.load(std::memory_order_acquire);
 }
 
 void work_stealing_pool_policy::reset_stats()
 {
-    successful_steals_.store(0, std::memory_order_release);
-    failed_steals_.store(0, std::memory_order_release);
+    state_->successful_steals.store(0, std::memory_order_release);
+    state_->failed_steals.store(0, std::memory_order_release);
+    state_->jobs_stolen.store(0, std::memory_order_release);
+    state_->local_pops.store(0, std::memory_order_release);
 }
 
 void work_stealing_pool_policy::record_successful_steal()
 {
-    successful_steals_.fetch_add(1, std::memory_order_relaxed);
+    state_->successful_steals.fetch_add(1, std::memory_order_relaxed);
+    state_->jobs_stolen.fetch_add(1, std::memory_order_relaxed);
+}
+
+void work_stealing_pool_policy::record_batch_steal(std::size_t job_count)
+{
+    state_->successful_steals.fetch_add(1, std::memory_order_relaxed);
+    state_->jobs_stolen.fetch_add(static_cast<std::uint64_t>(job_count), std::memory_order_relaxed);
+}
+
+void work_stealing_pool_policy::record_local_pop()
+{
+    state_->local_pops.fetch_add(1, std::memory_order_relaxed);
 }
 
 void work_stealing_pool_policy::record_failed_steal()
 {
-    failed_steals_.fetch_add(1, std::memory_order_relaxed);
+    state_->failed_steals.fetch_add(1, std::memory_order_relaxed);
+}
+
+auto work_stealing_pool_policy::get_shared_state() const noexcept
+    -> std::shared_ptr<detail::work_stealing_shared_state>
+{
+    return state_;
 }
 
 } // namespace kcenon::thread
