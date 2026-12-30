@@ -24,6 +24,7 @@
 #include <cstdint>
 #include <memory>
 #include <optional>
+#include <vector>
 
 namespace kcenon::thread {
 
@@ -157,6 +158,21 @@ public:
     [[nodiscard]] auto try_dequeue() -> common::Result<std::unique_ptr<job>> {
         return dequeue();
     }
+
+    /**
+     * @brief Dequeues up to @p max_batch jobs into @p out using a single hazard guard and FAA claim.
+     */
+    [[nodiscard]] auto dequeue_batch_into(
+        std::vector<std::unique_ptr<job>>& out,
+        std::size_t max_batch,
+        std::size_t worker_count = 1) -> std::size_t;
+
+    /**
+     * @brief Spins up to @p spin_count iterations protecting head with a single hazard guard,
+     *        returning a job immediately when work becomes visible or stopping when @p stop_flag trips.
+     */
+    [[nodiscard]] auto spin_wait_dequeue(int spin_count, const std::atomic<bool>& stop_flag)
+        -> common::Result<std::unique_ptr<job>>;
 
     /**
      * @brief Checks if the queue is empty
@@ -376,6 +392,10 @@ private:
 
     /// Retire a segment through hazard pointers, recycling via segment_pool on reclamation.
     void retire_segment(segment* seg);
+
+    /// Shared dequeue helper reusing an already-acquired safe_hazard_guard.
+    [[nodiscard]] auto dequeue_with_guard(safe_hazard_guard& hp)
+        -> common::Result<std::unique_ptr<job>>;
 
     // Queue state: head and tail segment pointers on separate cache lines.
     alignas(64) std::atomic<segment*> head_segment_{nullptr};

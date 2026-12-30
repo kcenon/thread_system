@@ -445,10 +445,7 @@ TEST_F(PolicyQueueIntegrationTest, QueueClearBehavior) {
 // Thread Pool Integration Tests
 // ============================================================================
 
-// DISABLED: policy_queue adapter doesn't provide job_queue backend required by thread_worker
-// This limitation is documented in thread_pool::enqueue(thread_worker)
-// Future versions may lift this restriction by supporting scheduler_interface directly
-TEST_F(PolicyQueueIntegrationTest, DISABLED_ThreadPoolWithStandardQueueAdapter) {
+TEST_F(PolicyQueueIntegrationTest, ThreadPoolWithStandardQueueAdapter) {
     auto adapter = make_standard_queue_adapter();
 
     auto pool = std::make_shared<thread_pool>("PolicyQueuePool", std::move(adapter));
@@ -485,8 +482,7 @@ TEST_F(PolicyQueueIntegrationTest, DISABLED_ThreadPoolWithStandardQueueAdapter) 
     EXPECT_GE(completed_jobs_.load(), job_count);
 }
 
-// DISABLED: Same limitation as above - policy_queue adapter requires job_queue backend for workers
-TEST_F(PolicyQueueIntegrationTest, DISABLED_ThreadPoolWithLockfreeQueueAdapter) {
+TEST_F(PolicyQueueIntegrationTest, ThreadPoolWithLockfreeQueueAdapter) {
     auto adapter = make_lockfree_queue_adapter();
 
     auto pool = std::make_shared<thread_pool>("LockfreeQueuePool", std::move(adapter));

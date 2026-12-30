@@ -212,10 +212,9 @@ auto thread_pool::start(void) -> common::VoidResult {
     // Handle queue initialization for restart scenarios
     // The approach differs based on whether we're using job_queue or queue_adapter
     if (queue_adapter_) {
-        // Using queue_adapter (policy_queue or wrapped job_queue)
-        if (queue_adapter_->is_stopped()) {
-            // For policy_queue adapters, we can't easily recreate,
-            // so we return an error suggesting pool recreation
+        // Using queue_adapter (policy_queue, adaptive, lock-free, or wrapped job_queue)
+        if (queue_adapter_->is_stopped() && !queue_adapter_->reset_stop()) {
+            // Legacy non-restartable adapters (e.g., job_queue_adapter) require pool recreation
             return common::error_info{
                 static_cast<int>(error_code::queue_stopped),
                 "queue is stopped; create a new thread_pool instance for restart",
@@ -269,6 +268,11 @@ auto thread_pool::start(void) -> common::VoidResult {
  */
 auto thread_pool::get_job_queue(void) -> std::shared_ptr<job_queue> {
     return job_queue_;
+}
+
+auto thread_pool::get_queue_adapter(void) const
+    -> std::shared_ptr<pool_queue_adapter_interface> {
+    return queue_adapter_;
 }
 
 const metrics::ThreadPoolMetrics& thread_pool::metrics() const noexcept {
@@ -328,14 +332,41 @@ auto thread_pool::enqueue(std::unique_ptr<job>&& job) -> common::VoidResult {
     }
 
     // Check queue availability and stopped state
-    // Supports both queue_adapter_ (policy_queue) and job_queue_ (legacy)
+    // Supports both queue_adapter_ (policy/adaptive/lockfree) and job_queue_ (legacy)
     if (queue_adapter_) {
-        if (queue_adapter_->is_stopped()) {
-            return common::error_info{static_cast<int>(error_code::queue_stopped), "thread pool is stopped", "thread_system"};
+        const bool measure_latency = metrics_service_->is_enhanced_metrics_enabled();
+        const auto start_time = measure_latency ? std::chrono::steady_clock::now()
+                                                : std::chrono::steady_clock::time_point{};
+
+        auto enqueue_result = queue_adapter_->enqueue(std::move(job));
+        if (enqueue_result.is_err()) {
+            if (enqueue_result.error().code == static_cast<int>(error_code::queue_stopped)) {
+                return common::error_info{
+                    static_cast<int>(error_code::queue_stopped),
+                    "thread pool is stopped",
+                    "thread_system"
+                };
+            }
+            metrics_service_->record_submission();
+            return enqueue_result.error();
         }
-    } else if (job_queue_ == nullptr) {
+
+        metrics_service_->record_submission();
+        if (measure_latency) {
+            const auto latency = std::chrono::duration_cast<std::chrono::nanoseconds>(
+                std::chrono::steady_clock::now() - start_time);
+            metrics_service_->record_enqueue_with_latency(latency);
+            metrics_service_->record_queue_depth(queue_adapter_->size());
+        } else {
+            metrics_service_->record_enqueue();
+        }
+        return common::ok();
+    }
+
+    if (job_queue_ == nullptr) {
         return common::error_info{static_cast<int>(error_code::resource_allocation_failed), "job queue is null", "thread_system"};
-    } else if (job_queue_->is_stopped()) {
+    }
+    if (job_queue_->is_stopped()) {
         return common::error_info{static_cast<int>(error_code::queue_stopped), "thread pool is stopped", "thread_system"};
     }
 
@@ -348,24 +379,16 @@ auto thread_pool::enqueue(std::unique_ptr<job>&& job) -> common::VoidResult {
     const auto start_time = measure_latency ? std::chrono::steady_clock::now()
                                            : std::chrono::steady_clock::time_point{};
 
-    if (queue_adapter_) {
-        auto enqueue_result = queue_adapter_->enqueue(std::move(job));
-        if (enqueue_result.is_err()) {
-            return enqueue_result.error();
-        }
-    } else {
-        auto enqueue_result = job_queue_->enqueue(std::move(job));
-        if (enqueue_result.is_err()) {
-            return enqueue_result.error();
-        }
+    auto enqueue_result = job_queue_->enqueue(std::move(job));
+    if (enqueue_result.is_err()) {
+        return enqueue_result.error();
     }
 
     if (measure_latency) {
         const auto latency = std::chrono::duration_cast<std::chrono::nanoseconds>(
             std::chrono::steady_clock::now() - start_time);
         metrics_service_->record_enqueue_with_latency(latency);
-        const auto queue_size = queue_adapter_ ? queue_adapter_->size() : job_queue_->size();
-        metrics_service_->record_queue_depth(queue_size);
+        metrics_service_->record_queue_depth(job_queue_->size());
     } else {
         metrics_service_->record_enqueue();
     }
@@ -429,17 +452,14 @@ auto thread_pool::enqueue(std::unique_ptr<thread_worker>&& worker) -> common::Vo
         return common::error_info{static_cast<int>(error_code::invalid_argument), "worker is null", "thread_system"};
     }
 
-    // Get job_queue from adapter if available, otherwise use direct job_queue_
+    // Resolve worker backend: prefer concrete job_queue fast path when available,
+    // otherwise bind the shared pool_queue_adapter_interface.
     std::shared_ptr<job_queue> worker_queue;
+    std::shared_ptr<pool_queue_adapter_interface> worker_adapter;
     if (queue_adapter_) {
         worker_queue = queue_adapter_->get_job_queue();
         if (!worker_queue) {
-            // policy_queue adapter without job_queue backend
-            // Workers currently require job_queue; this limitation may be lifted in future versions
-            return common::error_info{
-                static_cast<int>(error_code::resource_allocation_failed),
-                "policy_queue adapter without job_queue backend not yet supported for workers",
-                "thread_system"};
+            worker_adapter = queue_adapter_;
         }
     } else if (job_queue_ == nullptr) {
         return common::error_info{static_cast<int>(error_code::resource_allocation_failed), "job queue is null", "thread_system"};
@@ -447,7 +467,11 @@ auto thread_pool::enqueue(std::unique_ptr<thread_worker>&& worker) -> common::Vo
         worker_queue = job_queue_;
     }
 
-    worker->set_job_queue(worker_queue);
+    if (worker_queue) {
+        worker->set_job_queue(worker_queue);
+    } else {
+        worker->set_queue_adapter(worker_adapter);
+    }
     worker->set_context(context_);
     worker->set_metrics(metrics_service_->get_basic_metrics());
     if (auto* diag = diagnostics_ptr_.load(std::memory_order_acquire)) {
@@ -491,8 +515,23 @@ auto thread_pool::enqueue_batch(std::vector<std::unique_ptr<thread_worker>>&& wo
         return common::error_info{static_cast<int>(error_code::invalid_argument), "workers are empty", "thread_system"};
     }
 
-    if (job_queue_ == nullptr) {
+    for (const auto& worker : workers) {
+        if (worker == nullptr) {
+            return common::error_info{static_cast<int>(error_code::invalid_argument), "worker is null", "thread_system"};
+        }
+    }
+
+    std::shared_ptr<job_queue> worker_queue;
+    std::shared_ptr<pool_queue_adapter_interface> worker_adapter;
+    if (queue_adapter_) {
+        worker_queue = queue_adapter_->get_job_queue();
+        if (!worker_queue) {
+            worker_adapter = queue_adapter_;
+        }
+    } else if (job_queue_ == nullptr) {
         return common::error_info{static_cast<int>(error_code::resource_allocation_failed), "job queue is null", "thread_system"};
+    } else {
+        worker_queue = job_queue_;
     }
 
     // Acquire lock before processing workers
@@ -510,7 +549,11 @@ auto thread_pool::enqueue_batch(std::vector<std::unique_ptr<thread_worker>>&& wo
     const auto sample_rate = diag ? diag->get_config().event_sample_rate : 1u;
 
     for (auto& worker : workers) {
-        worker->set_job_queue(job_queue_);
+        if (worker_queue) {
+            worker->set_job_queue(worker_queue);
+        } else {
+            worker->set_queue_adapter(worker_adapter);
+        }
         worker->set_context(context_);
         worker->set_metrics(metrics_service_->get_basic_metrics());
         if (diag) {
@@ -755,8 +798,12 @@ auto thread_pool::check_worker_health(bool restart_failed) -> std::size_t {
             // Create worker with default settings and context
             auto worker = std::make_unique<thread_worker>(false, context_);
 
-            // Set job queue and diagnostics
-            worker->set_job_queue(job_queue_);
+            // Set job queue or adapter and diagnostics
+            if (job_queue_) {
+                worker->set_job_queue(job_queue_);
+            } else if (queue_adapter_) {
+                worker->set_queue_adapter(queue_adapter_);
+            }
             worker->set_metrics(metrics_service_->get_basic_metrics());
             if (diag) {
                 worker->set_diagnostics(diag);

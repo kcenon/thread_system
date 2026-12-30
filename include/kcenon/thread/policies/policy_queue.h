@@ -11,8 +11,11 @@
 
 #pragma once
 
+#include <algorithm>
+#include <chrono>
 #include <type_traits>
 #include <memory>
+#include <vector>
 
 #include <kcenon/thread/core/job.h>
 #include <kcenon/thread/core/error_handling.h>
@@ -206,6 +209,54 @@ public:
      */
     [[nodiscard]] auto try_dequeue() -> common::Result<std::unique_ptr<job>> {
         return sync_policy_.try_dequeue();
+    }
+
+    /**
+     * @brief Dequeue a job with bounded wait if supported by sync policy
+     */
+    [[nodiscard]] auto dequeue_wait_for(std::chrono::nanoseconds timeout)
+        -> common::Result<std::unique_ptr<job>> {
+        if constexpr (requires(SyncPolicy& sp, std::chrono::nanoseconds t) { sp.dequeue_wait_for(t); }) {
+            return sync_policy_.dequeue_wait_for(timeout);
+        } else {
+            (void)timeout;
+            return sync_policy_.try_dequeue();
+        }
+    }
+
+    /**
+     * @brief Dequeue up to @p max_batch jobs into @p out
+     */
+    [[nodiscard]] auto dequeue_batch_into(
+        std::vector<std::unique_ptr<job>>& out,
+        std::size_t max_batch,
+        std::size_t worker_count = 1) -> std::size_t {
+        if constexpr (requires(SyncPolicy& sp, std::vector<std::unique_ptr<job>>& o, std::size_t m, std::size_t w) {
+            sp.dequeue_batch_into(o, m, w);
+        }) {
+            return sync_policy_.dequeue_batch_into(out, max_batch, worker_count);
+        } else {
+            (void)worker_count;
+            std::size_t extracted = 0;
+            while (extracted < max_batch) {
+                auto res = sync_policy_.try_dequeue();
+                if (res.is_err() || !res.value()) {
+                    break;
+                }
+                out.push_back(std::move(res.value()));
+                ++extracted;
+            }
+            return extracted;
+        }
+    }
+
+    /**
+     * @brief Clear stopped state on sync policy
+     */
+    auto reset_stop() noexcept -> void {
+        if constexpr (requires(SyncPolicy& sp) { sp.reset_stop(); }) {
+            sync_policy_.reset_stop();
+        }
     }
 
     /**

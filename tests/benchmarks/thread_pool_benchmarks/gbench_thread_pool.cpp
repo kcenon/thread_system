@@ -9,6 +9,8 @@
 
 #include <benchmark/benchmark.h>
 #include <kcenon/common/patterns/result.h>
+#include <kcenon/thread/adapters/adaptive_queue_adapter.h>
+#include <kcenon/thread/adapters/lockfree_queue_adapter.h>
 #include <kcenon/thread/core/error_handling.h>
 #include <kcenon/thread/core/thread_pool.h>
 #include <kcenon/thread/core/thread_worker.h>
@@ -25,16 +27,20 @@
 using namespace kcenon::thread;
 
 // Helper function to create thread pool with workers
-static std::shared_ptr<thread_pool> create_pool_with_workers(size_t worker_count) {
-    auto pool = std::make_shared<thread_pool>("benchmark_pool");
-    
+static std::shared_ptr<thread_pool> create_pool_with_workers(
+    size_t worker_count,
+    std::unique_ptr<pool_queue_adapter_interface> adapter = nullptr) {
+    auto pool = adapter
+        ? std::make_shared<thread_pool>("benchmark_pool", std::move(adapter))
+        : std::make_shared<thread_pool>("benchmark_pool");
+
     std::vector<std::unique_ptr<thread_worker>> workers;
     workers.reserve(worker_count);
     for (size_t i = 0; i < worker_count; ++i) {
         workers.push_back(std::make_unique<thread_worker>());
     }
-    
-    pool->enqueue_batch(std::move(workers));
+
+    (void)pool->enqueue_batch(std::move(workers));
     return pool;
 }
 
@@ -205,18 +211,14 @@ void busy_wait_us(size_t duration_us) {
     }
 }
 
-}  // namespace
-
-// End-to-end throughput benchmark: submits fixed batches from 1/4/8 producer
-// threads and awaits full worker completion inside the timed loop.
-static void BM_JobThroughputE2E(benchmark::State& state) {
-    const size_t num_producers = static_cast<size_t>(state.range(0));
-    const size_t num_workers = static_cast<size_t>(state.range(1));
-    const size_t job_duration_us = static_cast<size_t>(state.range(2));
+void run_e2e_throughput_benchmark(
+    benchmark::State& state,
+    std::shared_ptr<thread_pool> pool,
+    size_t num_producers,
+    size_t job_duration_us) {
     const size_t total_jobs =
         (job_duration_us >= 100) ? 200 : ((job_duration_us >= 10) ? 2000 : 10000);
 
-    auto pool = create_pool_with_workers(num_workers);
     if (pool->start().is_err()) {
         state.SkipWithError("Failed to start thread_pool");
         return;
@@ -310,11 +312,58 @@ static void BM_JobThroughputE2E(benchmark::State& state) {
     state.SetItemsProcessed(static_cast<int64_t>(processed));
     state.counters["jobs/sec"] = benchmark::Counter(processed, benchmark::Counter::kIsRate);
 }
+
+}  // namespace
+
+// End-to-end throughput benchmark: submits fixed batches from 1/4/8 producer
+// threads and awaits full worker completion inside the timed loop.
+static void BM_JobThroughputE2E(benchmark::State& state) {
+    const size_t num_producers = static_cast<size_t>(state.range(0));
+    const size_t num_workers = static_cast<size_t>(state.range(1));
+    const size_t job_duration_us = static_cast<size_t>(state.range(2));
+    run_e2e_throughput_benchmark(
+        state, create_pool_with_workers(num_workers), num_producers, job_duration_us);
+}
 BENCHMARK(BM_JobThroughputE2E)
     ->Args({1, 4, 0})->Args({1, 4, 1})->Args({1, 4, 10})
     ->Args({1, 8, 0})->Args({1, 8, 1})->Args({1, 8, 10})->Args({1, 8, 100})
     ->Args({4, 4, 0})->Args({4, 8, 0})->Args({4, 8, 1})
     ->Args({8, 8, 0})->Args({8, 8, 1})->Args({8, 8, 10})
+    ->UseRealTime();
+
+// Compares central mutex job_queue (0), adaptive performance_first (1),
+// adaptive balanced (2), and segmented lockfree_queue_adapter (3) under 4P/8P contention.
+static void BM_JobThroughputE2EQueueBackends(benchmark::State& state) {
+    const int backend = static_cast<int>(state.range(0));
+    const size_t num_producers = static_cast<size_t>(state.range(1));
+    const size_t num_workers = static_cast<size_t>(state.range(2));
+    const size_t job_duration_us = static_cast<size_t>(state.range(3));
+
+    std::unique_ptr<pool_queue_adapter_interface> adapter;
+    switch (backend) {
+        case 1:
+            adapter = make_adaptive_queue_adapter(adaptive_job_queue::policy::performance_first);
+            break;
+        case 2:
+            adapter = make_adaptive_queue_adapter(adaptive_job_queue::policy::balanced);
+            break;
+        case 3:
+            adapter = make_lockfree_queue_adapter();
+            break;
+        case 0:
+        default:
+            break;
+    }
+
+    run_e2e_throughput_benchmark(
+        state, create_pool_with_workers(num_workers, std::move(adapter)), num_producers, job_duration_us);
+}
+BENCHMARK(BM_JobThroughputE2EQueueBackends)
+    ->Args({0, 4, 4, 0})->Args({1, 4, 4, 0})->Args({2, 4, 4, 0})->Args({3, 4, 4, 0})
+    ->Args({0, 8, 4, 0})->Args({1, 8, 4, 0})->Args({2, 8, 4, 0})->Args({3, 8, 4, 0})
+    ->Args({0, 4, 8, 0})->Args({1, 4, 8, 0})->Args({2, 4, 8, 0})->Args({3, 4, 8, 0})
+    ->Args({0, 8, 8, 0})->Args({1, 8, 8, 0})->Args({2, 8, 8, 0})->Args({3, 8, 8, 0})
+    ->Args({0, 8, 8, 1})->Args({1, 8, 8, 1})->Args({2, 8, 8, 1})->Args({3, 8, 8, 1})
     ->UseRealTime();
 
 // Full thread pool lifecycle benchmark: construct + start() + 1 barrier job + stop().

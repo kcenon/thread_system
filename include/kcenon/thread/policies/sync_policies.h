@@ -11,11 +11,14 @@
 
 #pragma once
 
+#include <algorithm>
 #include <atomic>
+#include <chrono>
 #include <condition_variable>
 #include <deque>
 #include <memory>
 #include <mutex>
+#include <vector>
 
 #include <kcenon/thread/core/error_handling.h>
 #include <kcenon/thread/core/job.h>
@@ -145,6 +148,72 @@ public:
         auto value = std::move(queue_.front());
         queue_.pop_front();
         return value;
+    }
+
+    /**
+     * @brief Dequeue a job with timeout wait
+     */
+    [[nodiscard]] auto dequeue_wait_for(std::chrono::nanoseconds timeout)
+        -> common::Result<std::unique_ptr<job>> {
+        std::unique_lock<std::mutex> lock(mutex_);
+
+        if (queue_.empty() && !stop_.load(std::memory_order_relaxed) &&
+            timeout > std::chrono::nanoseconds::zero()) {
+            struct waiter_guard {
+                std::size_t& count;
+                ~waiter_guard() { --count; }
+            };
+            ++waiters_;
+            waiter_guard guard{waiters_};
+            condition_.wait_for(lock, timeout, [this] {
+                return !queue_.empty() || stop_.load(std::memory_order_relaxed);
+            });
+        }
+
+        if (queue_.empty()) {
+            return common::error_info{-121, "queue is stopped or empty", "thread_system"};
+        }
+
+        auto value = std::move(queue_.front());
+        queue_.pop_front();
+        return value;
+    }
+
+    /**
+     * @brief Dequeue up to @p max_batch jobs into @p out
+     */
+    [[nodiscard]] auto dequeue_batch_into(
+        std::vector<std::unique_ptr<job>>& out,
+        std::size_t max_batch,
+        std::size_t worker_count = 1) -> std::size_t {
+        if (max_batch == 0) {
+            return 0;
+        }
+        std::lock_guard<std::mutex> lock(mutex_);
+        const std::size_t qsize = queue_.size();
+        if (qsize == 0) {
+            return 0;
+        }
+        std::size_t target = max_batch;
+        if (worker_count > 1) {
+            target = (qsize <= worker_count)
+                ? 1
+                : std::min(max_batch, std::max<std::size_t>(1, qsize / worker_count));
+        }
+        const std::size_t count = std::min(target, qsize);
+        for (std::size_t i = 0; i < count; ++i) {
+            out.push_back(std::move(queue_.front()));
+            queue_.pop_front();
+        }
+        return count;
+    }
+
+    /**
+     * @brief Clear stopped state for restart
+     */
+    auto reset_stop() noexcept -> void {
+        std::lock_guard<std::mutex> lock(mutex_);
+        stop_.store(false, std::memory_order_release);
     }
 
     /**
@@ -392,6 +461,10 @@ public:
         shutdown_.store(true, std::memory_order_release);
     }
 
+    auto reset_stop() noexcept -> void {
+        shutdown_.store(false, std::memory_order_release);
+    }
+
     /**
      * @brief Check if queue is stopped
      * @return true if stopped
@@ -549,6 +622,11 @@ public:
     auto stop() -> void {
         mutex_policy_->stop();
         lockfree_policy_->stop();
+    }
+
+    auto reset_stop() noexcept -> void {
+        mutex_policy_->reset_stop();
+        lockfree_policy_->reset_stop();
     }
 
     /**

@@ -157,9 +157,12 @@ namespace kcenon::thread
 	 *
 	 * @param job_queue Shared pointer to the job queue for this worker
 	 */
-	auto thread_worker::set_job_queue(std::shared_ptr<job_queue> job_queue) -> void
+	auto thread_worker::replace_queue(
+		std::shared_ptr<job_queue> next_queue,
+		std::shared_ptr<pool_queue_adapter_interface> next_adapter) -> void
 	{
 		std::shared_ptr<kcenon::thread::job_queue> old_queue;
+		std::shared_ptr<pool_queue_adapter_interface> old_adapter;
 
 		{
 			std::unique_lock<std::mutex> lock(queue_mutex_);
@@ -174,11 +177,13 @@ namespace kcenon::thread
 				return current_job_.load(std::memory_order_seq_cst) == nullptr;
 			});
 
-			// Save old queue so we can wake any blocked dequeue() calls
-			old_queue = job_queue_;
+			// Save old backend so we can wake any blocked dequeue() calls
+			old_queue = std::move(job_queue_);
+			old_adapter = std::move(queue_adapter_);
 
-			// Replace the queue pointer
-			job_queue_ = std::move(job_queue);
+			// Replace the backend pointer
+			job_queue_ = std::move(next_queue);
+			queue_adapter_ = std::move(next_adapter);
 			queue_generation_.fetch_add(1, std::memory_order_release);
 
 			// Clear replacement flag
@@ -189,14 +194,34 @@ namespace kcenon::thread
 			queue_cv_.notify_all();
 		}
 
-		// Stop the old queue outside the lock to wake any worker thread
-		// blocked on old_queue->dequeue(). Without this, the worker's
-		// do_work() would block indefinitely on the old queue's CV after
-		// the queue pointer has been replaced.
+		// Stop the old backend outside the lock to wake any worker thread
+		// blocked on dequeue().
 		if (old_queue)
 		{
 			old_queue->stop();
 		}
+		else if (old_adapter)
+		{
+			old_adapter->stop();
+		}
+	}
+
+	auto thread_worker::set_job_queue(std::shared_ptr<job_queue> job_queue) -> void
+	{
+		replace_queue(std::move(job_queue), nullptr);
+	}
+
+	auto thread_worker::set_queue_adapter(std::shared_ptr<pool_queue_adapter_interface> adapter) -> void
+	{
+		if (adapter != nullptr)
+		{
+			if (auto jq = adapter->get_job_queue(); jq != nullptr)
+			{
+				set_job_queue(std::move(jq));
+				return;
+			}
+		}
+		replace_queue(nullptr, std::move(adapter));
 	}
 
 	/**
@@ -274,15 +299,23 @@ std::unique_ptr<job> thread_worker::try_get_job()
 
 	// Fallback to global queue
 	std::lock_guard<std::mutex> lock(queue_mutex_);
-	if (job_queue_ == nullptr)
+	if (job_queue_ != nullptr)
 	{
+		auto dequeue_result = job_queue_->try_dequeue();
+		if (dequeue_result.is_ok())
+		{
+			return std::move(dequeue_result.value());
+		}
 		return nullptr;
 	}
 
-	auto dequeue_result = job_queue_->try_dequeue();
-	if (dequeue_result.is_ok())
+	if (queue_adapter_ != nullptr)
 	{
-		return std::move(dequeue_result.value());
+		auto dequeue_result = queue_adapter_->try_dequeue();
+		if (dequeue_result.is_ok())
+		{
+			return std::move(dequeue_result.value());
+		}
 	}
 
 	return nullptr;
@@ -378,16 +411,23 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 	 */
 	auto thread_worker::should_continue_work() const -> bool
 	{
-		// Synchronize access to job_queue_ with set_job_queue() and do_work()
+		// Synchronize access to job_queue_ / queue_adapter_ with set_job_queue(), set_queue_adapter(), and do_work()
 		std::lock_guard<std::mutex> lock(queue_mutex_);
 
-		if (job_queue_ == nullptr)
+		if (job_queue_ != nullptr)
 		{
-			return false;
+			// Continue while queue is not stopped - do_work() handles waiting for jobs
+			return !job_queue_->is_stopped();
 		}
 
-		// Continue while queue is not stopped - do_work() handles polling for jobs
-		return !job_queue_->is_stopped();
+		if (queue_adapter_ != nullptr)
+		{
+			// Allow graceful draining when stop(false) leaves queued work behind;
+			// stop(true) clears the queue first so empty() becomes true immediately.
+			return !queue_adapter_->is_stopped() || !queue_adapter_->empty();
+		}
+
+		return false;
 	}
 
 	auto thread_worker::before_start() -> common::VoidResult
@@ -403,6 +443,7 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 	auto thread_worker::after_stop() -> common::VoidResult
 	{
 		worker_cached_queue_.reset();
+		worker_cached_adapter_.reset();
 		worker_cached_generation_ = 0;
 		worker_cached_token_ = cancellation_token::create_empty();
 		return common::ok();
@@ -463,12 +504,12 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 	auto thread_worker::do_work() -> common::VoidResult
 	{
 		const auto current_gen = queue_generation_.load(std::memory_order_acquire);
-		if (worker_cached_queue_ == nullptr ||
+		if ((worker_cached_queue_ == nullptr && worker_cached_adapter_ == nullptr) ||
 		    current_gen != worker_cached_generation_ ||
 		    worker_cached_token_.is_empty())
 		{
 			std::lock_guard<std::mutex> lock(queue_mutex_);
-			if (job_queue_ == nullptr)
+			if (job_queue_ == nullptr && queue_adapter_ == nullptr)
 			{
 				return common::error_info{
 					static_cast<int>(error_code::resource_allocation_failed),
@@ -477,6 +518,7 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 				};
 			}
 			worker_cached_queue_ = job_queue_;
+			worker_cached_adapter_ = queue_adapter_;
 			worker_cached_generation_ = queue_generation_.load(std::memory_order_acquire);
 			if (worker_cancellation_token_.is_empty() && !is_stop_requested())
 			{
@@ -485,6 +527,7 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 			worker_cached_token_ = worker_cancellation_token_;
 		}
 		const std::shared_ptr<job_queue>& local_queue = worker_cached_queue_;
+		const std::shared_ptr<pool_queue_adapter_interface>& local_adapter = worker_cached_adapter_;
 		const cancellation_token& local_worker_token = worker_cached_token_;
 
 		constexpr std::size_t kBatchSize = 8;
@@ -502,6 +545,59 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 
 		auto fetch_initial_work = [&]() -> bool
 		{
+			if (local_queue == nullptr)
+			{
+				if (policy_.enable_work_stealing)
+				{
+					if (local_deque_)
+					{
+						auto local_result = local_deque_->pop();
+						if (local_result.has_value())
+						{
+							batch_buffer_.push_back(std::unique_ptr<job>(*local_result));
+							return true;
+						}
+					}
+
+					if (local_adapter->dequeue_batch_into(batch_buffer_, kBatchSize, worker_count) > 0)
+					{
+						return true;
+					}
+
+					auto stolen = try_steal_work();
+					if (stolen)
+					{
+						batch_buffer_.push_back(std::move(stolen));
+						return true;
+					}
+
+					is_idle_.store(true, std::memory_order_relaxed);
+					auto waited = local_adapter->dequeue_wait_for(policy_.idle_sleep_duration);
+					if (waited.is_ok())
+					{
+						is_idle_.store(false, std::memory_order_relaxed);
+						batch_buffer_.push_back(std::move(waited.value()));
+						return true;
+					}
+					return false;
+				}
+
+				if (local_adapter->dequeue_batch_into(batch_buffer_, kBatchSize, worker_count) > 0)
+				{
+					return true;
+				}
+
+				is_idle_.store(true, std::memory_order_relaxed);
+				auto dequeue_result = local_adapter->dequeue();
+				if (dequeue_result.is_ok())
+				{
+					batch_buffer_.push_back(std::move(dequeue_result.value()));
+					return true;
+				}
+
+				return false;
+			}
+
 			if (policy_.enable_work_stealing)
 			{
 				if (local_deque_)
@@ -705,7 +801,7 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 		};
 
 		// Attach queue once for the whole burst rather than bumping weak_ptr control blocks per job
-		const job::current_queue_scope burst_queue_scope{&local_queue};
+		const job::current_queue_scope burst_queue_scope{local_queue ? &local_queue : nullptr};
 
 		while (!batch_buffer_.empty())
 		{
@@ -906,8 +1002,10 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 
 			batch_buffer_.clear();
 
+			const bool queue_stopped =
+				local_queue ? local_queue->is_stopped() : local_adapter->is_stopped();
 			if (last_error.has_value() ||
-			    local_queue->is_stopped() ||
+			    queue_stopped ||
 			    queue_replacement_pending_.load(std::memory_order_acquire) ||
 			    local_worker_token.is_cancelled())
 			{
@@ -924,7 +1022,14 @@ std::unique_ptr<job> thread_worker::try_steal_work()
 				}
 			}
 
-			(void)local_queue->dequeue_batch_into(batch_buffer_, kBatchSize, worker_count);
+			if (local_queue)
+			{
+				(void)local_queue->dequeue_batch_into(batch_buffer_, kBatchSize, worker_count);
+			}
+			else
+			{
+				(void)local_adapter->dequeue_batch_into(batch_buffer_, kBatchSize, worker_count);
+			}
 		}
 
 		if (last_error.has_value())

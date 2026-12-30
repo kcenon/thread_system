@@ -175,8 +175,13 @@ auto lockfree_job_queue::enqueue(std::unique_ptr<job>&& job_ptr, int max_retries
 
 // Dequeue operation (Segmented FAAArrayQueue with Safe Hazard Pointers)
 auto lockfree_job_queue::dequeue() -> common::Result<std::unique_ptr<job>> {
-    constexpr int max_retries = 10000;
     safe_hazard_guard hp;
+    return dequeue_with_guard(hp);
+}
+
+auto lockfree_job_queue::dequeue_with_guard(safe_hazard_guard& hp)
+    -> common::Result<std::unique_ptr<job>> {
+    constexpr int max_retries = 10000;
 
     auto advance_head_or_empty = [&](segment* head) -> bool {
         segment* next = head->next.load(std::memory_order_acquire);
@@ -261,6 +266,167 @@ auto lockfree_job_queue::dequeue() -> common::Result<std::unique_ptr<job>> {
     return common::error_info{
         static_cast<int>(error_code::queue_busy),
         "Queue is busy, retry later",
+        "thread_system"
+    };
+}
+
+auto lockfree_job_queue::dequeue_batch_into(
+    std::vector<std::unique_ptr<job>>& out,
+    std::size_t max_batch,
+    std::size_t worker_count) -> std::size_t {
+    if (max_batch == 0) {
+        return 0;
+    }
+
+    safe_hazard_guard hp;
+
+    auto advance_head_or_empty = [&](segment* head) -> bool {
+        segment* next = head->next.load(std::memory_order_acquire);
+        if (next == nullptr) {
+            return false;
+        }
+        segment* tail = tail_segment_.load(std::memory_order_seq_cst);
+        if (tail == head) {
+            tail_segment_.compare_exchange_strong(
+                tail, next,
+                std::memory_order_seq_cst,
+                std::memory_order_relaxed);
+        }
+        if (head_segment_.compare_exchange_strong(
+                head, next,
+                std::memory_order_seq_cst,
+                std::memory_order_relaxed)) {
+            retire_segment(head);
+        }
+        return true;
+    };
+
+    constexpr int kMaxAttempts = 64;
+    for (int attempt = 0; attempt < kMaxAttempts; ++attempt) {
+        segment* head = head_segment_.load(std::memory_order_seq_cst);
+        hp.protect_slot(0, head);
+
+        if (head != head_segment_.load(std::memory_order_seq_cst)) {
+            continue;
+        }
+
+        const std::size_t deq = head->dequeue_pos.load(std::memory_order_acquire);
+        segment* next = head->next.load(std::memory_order_acquire);
+        if (deq >= kSegmentCapacity) {
+            if (!advance_head_or_empty(head)) {
+                return 0;
+            }
+            continue;
+        }
+
+        const std::size_t enq = head->enqueue_pos.load(std::memory_order_acquire);
+        if (deq >= enq) {
+            if (next == nullptr) {
+                return 0;
+            }
+            if (!advance_head_or_empty(head)) {
+                return 0;
+            }
+            continue;
+        }
+
+        const std::size_t avail = std::min(enq, kSegmentCapacity) - deq;
+        if (avail == 0) {
+            if (next == nullptr || !advance_head_or_empty(head)) {
+                return 0;
+            }
+            continue;
+        }
+
+        std::size_t target = max_batch;
+        if (worker_count > 1 && next == nullptr) {
+            target = (avail <= worker_count)
+                ? 1
+                : std::min(max_batch, std::max<std::size_t>(1, avail / worker_count));
+        }
+        const std::size_t claim = std::min({target, avail, kSegmentCapacity - deq});
+        if (claim == 0) {
+            return 0;
+        }
+
+        const std::size_t start = head->dequeue_pos.fetch_add(claim, std::memory_order_acq_rel);
+        if (start >= kSegmentCapacity) {
+            if (!advance_head_or_empty(head)) {
+                return 0;
+            }
+            continue;
+        }
+
+        const std::size_t end = std::min(start + claim, kSegmentCapacity);
+        std::size_t extracted = 0;
+        for (std::size_t idx = start; idx < end; ++idx) {
+            auto& slot = head->slots[slot_index(idx)];
+            std::uintptr_t val = slot.load(std::memory_order_acquire);
+            if (val == kEmpty) {
+                val = slot.exchange(kTaken, std::memory_order_acq_rel);
+            }
+            if (val != kEmpty) {
+                out.push_back(std::unique_ptr<job>(reinterpret_cast<job*>(val)));
+                ++extracted;
+            }
+        }
+
+        if (extracted > 0) {
+            size_stripes_[size_stripe_index()].count.fetch_sub(
+                static_cast<std::ptrdiff_t>(extracted), std::memory_order_relaxed);
+            return extracted;
+        }
+
+        if (end >= kSegmentCapacity) {
+            (void)advance_head_or_empty(head);
+        }
+    }
+
+    return 0;
+}
+
+auto lockfree_job_queue::spin_wait_dequeue(int spin_count, const std::atomic<bool>& stop_flag)
+    -> common::Result<std::unique_ptr<job>> {
+    safe_hazard_guard hp;
+
+    auto protect_head = [&]() -> segment* {
+        while (true) {
+            segment* h = head_segment_.load(std::memory_order_seq_cst);
+            hp.protect_slot(0, h);
+            if (h == head_segment_.load(std::memory_order_seq_cst)) {
+                return h;
+            }
+        }
+    };
+
+    segment* head = protect_head();
+    for (int i = 0; i < spin_count; ++i) {
+        if (stop_flag.load(std::memory_order_acquire)) {
+            break;
+        }
+
+        segment* cur = head_segment_.load(std::memory_order_relaxed);
+        if (cur != head) {
+            head = protect_head();
+            continue;
+        }
+
+        if (head->dequeue_pos.load(std::memory_order_relaxed) <
+                head->enqueue_pos.load(std::memory_order_relaxed) ||
+            head->next.load(std::memory_order_relaxed) != nullptr) {
+            auto res = dequeue_with_guard(hp);
+            if (res.is_ok()) {
+                return res;
+            }
+            head = protect_head();
+        } else {
+            backoff(0);
+        }
+    }
+
+    return common::error_info{
+        static_cast<int>(error_code::queue_empty),
+        "Queue is empty",
         "thread_system"
     };
 }

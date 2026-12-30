@@ -170,6 +170,20 @@ public:
     [[nodiscard]] auto try_dequeue() -> common::Result<std::unique_ptr<job>>;
 
     /**
+     * @brief Dequeues up to @p max_batch jobs into @p out from the active queue.
+     */
+    [[nodiscard]] auto dequeue_batch_into(
+        std::vector<std::unique_ptr<job>>& out,
+        std::size_t max_batch,
+        std::size_t worker_count = 1) -> std::size_t;
+
+    /**
+     * @brief Bounded spin dequeue for an active spinner slot in pool adapters.
+     */
+    [[nodiscard]] auto spin_wait_dequeue(int spin_count, const std::atomic<bool>& stop_flag)
+        -> common::Result<std::unique_ptr<job>>;
+
+    /**
      * @brief Checks if the queue is empty
      * @return true if queue is empty, false otherwise
      * @note Accuracy depends on current mode
