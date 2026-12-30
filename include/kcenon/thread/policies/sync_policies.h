@@ -159,15 +159,38 @@ public:
 
         if (queue_.empty() && !stop_.load(std::memory_order_relaxed) &&
             timeout > std::chrono::nanoseconds::zero()) {
+            const auto deadline = std::chrono::steady_clock::now() + timeout;
             struct waiter_guard {
                 std::size_t& count;
-                ~waiter_guard() { --count; }
+                std::size_t& external;
+                std::atomic<std::size_t>& timed_waiters;
+                ~waiter_guard() {
+                    timed_waiters.fetch_sub(1, std::memory_order_relaxed);
+                    --count;
+                    if (external > count) {
+                        external = count;
+                    }
+                }
             };
+            timed_waiters_.fetch_add(1, std::memory_order_seq_cst);
             ++waiters_;
-            waiter_guard guard{waiters_};
-            condition_.wait_for(lock, timeout, [this] {
-                return !queue_.empty() || stop_.load(std::memory_order_relaxed);
-            });
+            waiter_guard guard{waiters_, external_wakeups_, timed_waiters_};
+            while (queue_.empty() && !stop_.load(std::memory_order_relaxed)) {
+                if (external_wakeups_ > 0) {
+                    --external_wakeups_;
+                    break;
+                }
+                if (condition_.wait_until(lock, deadline) == std::cv_status::timeout) {
+                    if (external_wakeups_ > 0) {
+                        --external_wakeups_;
+                    }
+                    break;
+                }
+                if (external_wakeups_ > 0) {
+                    --external_wakeups_;
+                    break;
+                }
+            }
         }
 
         if (queue_.empty()) {
@@ -177,6 +200,27 @@ public:
         auto value = std::move(queue_.front());
         queue_.pop_front();
         return value;
+    }
+
+    /**
+     * @brief Wake one waiter parked inside @c dequeue_wait_for() without enqueueing.
+     */
+    auto notify_waiter() noexcept -> void {
+        if (timed_waiters_.load(std::memory_order_acquire) == 0) {
+            return;
+        }
+        bool should_notify = false;
+        {
+            std::lock_guard<std::mutex> lock(mutex_);
+            if (waiters_ > 0 && external_wakeups_ < waiters_ &&
+                !stop_.load(std::memory_order_relaxed)) {
+                ++external_wakeups_;
+                should_notify = true;
+            }
+        }
+        if (should_notify) {
+            condition_.notify_one();
+        }
     }
 
     /**
@@ -240,6 +284,7 @@ public:
     auto clear() -> void {
         std::lock_guard<std::mutex> lock(mutex_);
         queue_.clear();
+        external_wakeups_ = 0;
     }
 
     /**
@@ -249,6 +294,7 @@ public:
         {
             std::lock_guard<std::mutex> lock(mutex_);
             stop_.store(true, std::memory_order_release);
+            external_wakeups_ = 0;
         }
         condition_.notify_all();
     }
@@ -276,6 +322,8 @@ private:
     std::atomic<bool> notify_;
     std::atomic<bool> stop_;
     std::size_t waiters_;
+    std::size_t external_wakeups_{0};
+    alignas(64) std::atomic<std::size_t> timed_waiters_{0};
 };
 
 /**

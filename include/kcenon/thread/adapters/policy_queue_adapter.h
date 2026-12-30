@@ -213,6 +213,14 @@ public:
         return true;
     }
 
+    auto notify_waiter() -> void override {
+        if (fallback_parker_) {
+            fallback_parker_->notify_external_one();
+        } else {
+            queue_->notify_waiter();
+        }
+    }
+
     [[nodiscard]] auto get_capabilities() const -> queue_capabilities override {
         auto caps = queue_->get_capabilities();
         if (fallback_parker_) {

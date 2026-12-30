@@ -260,6 +260,15 @@ public:
     }
 
     /**
+     * @brief Wake one timed waiter if supported by the sync policy
+     */
+    auto notify_waiter() noexcept -> void {
+        if constexpr (requires(SyncPolicy& sp) { sp.notify_waiter(); }) {
+            sync_policy_.notify_waiter();
+        }
+    }
+
+    /**
      * @brief Check if queue is empty
      * @return true if empty
      */

@@ -201,8 +201,7 @@ public:
         }
 
         a->put(b, item);
-        std::atomic_thread_fence(std::memory_order_release);
-        bottom_.store(b + 1, std::memory_order_relaxed);
+        bottom_.store(b + 1, std::memory_order_release);
     }
 
     /**
@@ -260,7 +259,7 @@ public:
 
         if (t < b) {
             // Non-empty queue
-            circular_array<T>* a = array_.load(std::memory_order_consume);
+            circular_array<T>* a = array_.load(std::memory_order_acquire);
             T item = a->get(t);
 
             if (!top_.compare_exchange_strong(

@@ -182,6 +182,14 @@ namespace kcenon::thread
 			-> common::Result<std::unique_ptr<job>>;
 
 		/**
+		 * @brief Wakes one waiter blocked inside @c dequeue_wait_for() without enqueueing.
+		 *
+		 * Used by work-stealing local deque pushes so idle peers wake promptly to
+		 * inspect local deques when work bypasses the central queue.
+		 */
+		auto notify_waiter() noexcept -> void;
+
+		/**
 		 * @brief Attempts to dequeue a job from the queue without blocking.
 		 * @return A common::Result<std::unique_ptr<job>> containing either a valid job
 		 *         or an error object.
@@ -484,12 +492,28 @@ namespace kcenon::thread
 		std::size_t pending_wakeups_{0};
 
 		/**
+		 * @brief External wake tokens issued by @c notify_waiter() for work-stealing.
+		 *
+		 * Guarded by @c mutex_. Consumed by @c dequeue_wait_for() so an idle worker
+		 * wakes immediately to attempt stealing even though the central queue is empty.
+		 */
+		std::size_t external_wakeups_{0};
+
+		/**
 		 * @brief Count of worker threads currently spinning on this queue before blocking.
 		 *
 		 * Used with Dekker seq_cst ordering against @c atomic_size_ so producers can
 		 * skip redundant futex wakeups while keeping zero-lost-wakeup guarantees.
 		 */
 		alignas(64) std::atomic<std::size_t> active_spinners_{0};
+
+		/**
+		 * @brief Number of threads currently inside timed @c dequeue_wait_for() waits.
+		 *
+		 * Checked lock-free by @c notify_waiter() before acquiring @c mutex_.
+		 * Packed into trailing padding after @c active_spinners_ to keep @c sizeof(job_queue) unchanged.
+		 */
+		std::atomic<std::size_t> timed_waiters_{0};
 	};
 }
 

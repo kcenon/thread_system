@@ -23,6 +23,24 @@ namespace kcenon::thread
 	// Forward declarations
 	class thread_pool;
 
+	namespace detail
+	{
+		/**
+		 * @struct work_stealing_shared_state
+		 * @brief Shared atomic work-stealing configuration and counters between a policy,
+		 *        its owning thread_pool, and all participating workers.
+		 */
+		struct work_stealing_shared_state
+		{
+			alignas(64) std::atomic<bool> enabled{false};
+			std::atomic<steal_policy> victim_selection{steal_policy::random};
+			alignas(64) std::atomic<std::uint64_t> successful_steals{0};
+			std::atomic<std::uint64_t> failed_steals{0};
+			std::atomic<std::uint64_t> jobs_stolen{0};
+			alignas(64) std::atomic<std::uint64_t> local_pops{0};
+		};
+	} // namespace detail
+
 	/**
 	 * @class work_stealing_pool_policy
 	 * @brief Pool policy that implements work-stealing behavior for load balancing.
@@ -198,16 +216,39 @@ namespace kcenon::thread
 		[[nodiscard]] auto get_failed_steals() const -> std::uint64_t;
 
 		/**
+		 * @brief Gets the total number of individual jobs stolen from peer deques.
+		 * @return Total number of jobs stolen across single and batch steals.
+		 */
+		[[nodiscard]] auto get_jobs_stolen() const -> std::uint64_t;
+
+		/**
+		 * @brief Gets the total number of jobs popped from workers' own local deques.
+		 * @return Total number of local LIFO deque pops.
+		 */
+		[[nodiscard]] auto get_local_pops() const -> std::uint64_t;
+
+		/**
 		 * @brief Resets the steal statistics.
 		 */
 		void reset_stats();
 
 		/**
-		 * @brief Records a successful steal operation.
+		 * @brief Records a successful steal operation (single job).
 		 *
 		 * Call this from the thread_pool when a steal succeeds.
 		 */
 		void record_successful_steal();
+
+		/**
+		 * @brief Records a successful batch steal operation.
+		 * @param job_count Number of jobs stolen in the batch.
+		 */
+		void record_batch_steal(std::size_t job_count);
+
+		/**
+		 * @brief Records a job popped from a worker's own local deque.
+		 */
+		void record_local_pop();
 
 		/**
 		 * @brief Records a failed steal attempt.
@@ -216,11 +257,15 @@ namespace kcenon::thread
 		 */
 		void record_failed_steal();
 
+		/**
+		 * @brief Returns the shared atomic state handle used by pool and workers.
+		 */
+		[[nodiscard]] auto get_shared_state() const noexcept
+			-> std::shared_ptr<detail::work_stealing_shared_state>;
+
 	private:
 		worker_policy policy_;
-		std::atomic<bool> enabled_;
-		std::atomic<std::uint64_t> successful_steals_{0};
-		std::atomic<std::uint64_t> failed_steals_{0};
+		std::shared_ptr<detail::work_stealing_shared_state> state_;
 	};
 
 } // namespace kcenon::thread

@@ -98,6 +98,29 @@ public:
     }
 
     /**
+     * @brief Notify at most one parked waiter to re-check external work (e.g., local deques).
+     */
+    auto notify_external_one() noexcept -> void {
+        if ((waiter_state_.load(std::memory_order_acquire) & kWakeNeededBit) == 0) {
+            return;
+        }
+
+        bool should_notify = false;
+        {
+            std::lock_guard<std::mutex> lock(wait_mutex_);
+            if (parked_waiters_ > 0 && wake_tickets_ == 0 && external_wake_tickets_ == 0 &&
+                !stopped_.load(std::memory_order_relaxed)) {
+                external_wake_tickets_ = 1;
+                sync_wake_needed_locked(std::memory_order_release);
+                should_notify = true;
+            }
+        }
+        if (should_notify) {
+            cv_.notify_one();
+        }
+    }
+
+    /**
      * @brief Notify up to @p count parked waiters after a batch enqueue.
      */
     auto notify_for_batch(std::size_t count) noexcept -> void {
@@ -139,6 +162,7 @@ public:
         {
             std::lock_guard<std::mutex> lock(wait_mutex_);
             stopped_.store(true, std::memory_order_release);
+            external_wake_tickets_ = 0;
         }
         cv_.notify_all();
     }
@@ -149,6 +173,7 @@ public:
     auto reset_stop() noexcept -> void {
         std::lock_guard<std::mutex> lock(wait_mutex_);
         stopped_.store(false, std::memory_order_release);
+        external_wake_tickets_ = 0;
     }
 
     /**
@@ -323,11 +348,17 @@ public:
             }
 
             const bool signaled = cv_.wait_until(lock, deadline, [this]() {
-                return stopped_.load(std::memory_order_relaxed) || wake_tickets_ > 0;
+                return stopped_.load(std::memory_order_relaxed) ||
+                       wake_tickets_ > 0 ||
+                       external_wake_tickets_ > 0;
             });
 
+            bool was_external_wake = false;
             if (wake_tickets_ > 0) {
                 --wake_tickets_;
+            } else if (external_wake_tickets_ > 0) {
+                --external_wake_tickets_;
+                was_external_wake = true;
             }
             --parked_waiters_;
             sync_wake_needed_locked(std::memory_order_release);
@@ -341,7 +372,8 @@ public:
                 return res;
             }
 
-            if (!signaled || std::chrono::steady_clock::now() >= deadline || is_stopped()) {
+            if (was_external_wake || !signaled ||
+                std::chrono::steady_clock::now() >= deadline || is_stopped()) {
                 return common::error_info{
                     static_cast<int>(error_code::queue_empty),
                     "there are no jobs to dequeue",
@@ -382,7 +414,7 @@ private:
     static constexpr std::uint64_t kSpinnerUnit = 2ULL;
 
     auto sync_wake_needed_locked(std::memory_order order) noexcept -> void {
-        if (parked_waiters_ > 0 && wake_tickets_ == 0) {
+        if (parked_waiters_ > 0 && wake_tickets_ == 0 && external_wake_tickets_ == 0) {
             waiter_state_.fetch_or(kWakeNeededBit, order);
         } else {
             waiter_state_.fetch_and(~kWakeNeededBit, order);
@@ -412,6 +444,7 @@ private:
     std::condition_variable cv_;
     std::size_t parked_waiters_{0};
     std::size_t wake_tickets_{0};
+    std::size_t external_wake_tickets_{0};
 };
 
 } // namespace kcenon::thread::detail
