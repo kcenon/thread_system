@@ -91,3 +91,28 @@ archive hash passed for v1.0.0 in
 release identity or the generated port archive hash fails validation.
 The release-triggered workflow checks an already published tag; its enforcing
 prepublication boundary is the registry sync.
+
+## Scheduled workflow operations
+
+[Thread #707](https://github.com/kcenon/thread_system/issues/707) moves the
+daily CVE scan to a weekly schedule and removes the schedule from
+`valgrind.yml` (push, pull_request, and `workflow_dispatch` only), leaving six
+weekly schedules and zero daily schedules:
+
+| Workflow | UTC schedule | Purpose |
+| --- | --- | --- |
+| `stress-tests.yml` | Sunday 02:47 | Weekly stress test suite |
+| `sbom.yml` | Sunday 03:00 | Syft SBOM and Grype scan of that inventory |
+| `osv-scanner.yml` | Sunday 03:17 | OSV manifest and filesystem vulnerability scan |
+| `soak-diagnostic.yml` | Sunday 10:19 | Diagnostic memory/FD soak check |
+| `fuzzing.yml` | Monday 07:17 | libFuzzer `concurrent_queue_fuzzer` |
+| `cve-scan.yml` | Wednesday 04:53 | Trivy filesystem scan and license checks |
+
+`scheduled-workflow-health.yml` inspects completed default-branch scheduled
+runs of these six workflows via `scripts/scheduled_workflows.py` and opens or
+updates one marked tracking issue per workflow on non-success conclusions.
+
+```sh
+python3 scripts/scheduled_workflows.py audit \
+  --since <delivery-or-activation-time> --output scheduled-observation.json
+```
