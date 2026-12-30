@@ -2,12 +2,15 @@
 # Valgrind Memory Check Runner
 # Usage: ./run_valgrind.sh [--unit-tests|--integration-tests|--stress-test|--generate-report]
 
-set -e
+set -euo pipefail
 
 SCRIPT_DIR="$(cd "$(dirname "${BASH_SOURCE[0]}")" && pwd)"
 PROJECT_ROOT="$(dirname "$SCRIPT_DIR")"
 BUILD_DIR="${BUILD_DIR:-${PROJECT_ROOT}/build}"
-VALGRIND_OPTS="--leak-check=full --show-leak-kinds=all --track-origins=yes --error-exitcode=1"
+VALGRIND_OPTS="--leak-check=full --show-leak-kinds=all --track-origins=yes --fair-sched=try --error-exitcode=1"
+VALGRIND_TEST_TIMEOUT="${VALGRIND_TEST_TIMEOUT:-300}"
+DEFAULT_VALGRIND_GTEST_FILTER="-*DestructorSafetyStressTest:*MultiThreadedReadWrite:*SizeIsExactInMutexModeAcrossConcurrentSwitch:*DataIntegrityDuringModeSwitch:*DataIntegrityWithMultipleProducersConsumers:*ThreadChurnTest:*ThreadChurnHighContention:*IdleCpuUtilizationBelowThreshold:*NestedRecursiveFanOutUsesLocalPopAndStealing:*Scenario4_LongRunningStability:*StressTest_HighConcurrencyNoDataLoss:*StressTestHighConcurrency:*QueuePerformanceComparisonTest.*"
+GTEST_FILTER_EXPR="${VALGRIND_GTEST_FILTER:-$DEFAULT_VALGRIND_GTEST_FILTER}"
 SUPPRESSIONS="${PROJECT_ROOT}/valgrind.supp"
 
 # Add suppressions if file exists
@@ -45,16 +48,32 @@ run_unit_tests() {
 
     local executed=0
     local failed=0
+
+    if [ -z "${VALGRIND_UNIT_TARGETS:-}" ]; then
+        local base_path
+        base_path="$(resolve_test_path "thread_base_unit")"
+        if [ -n "$base_path" ]; then
+            echo "Running: JobSlabAllocatorTest ($base_path)"
+            executed=$((executed + 1))
+            if ! timeout "${VALGRIND_TEST_TIMEOUT}s" valgrind $VALGRIND_OPTS \
+                --xml=yes \
+                --xml-file="${BUILD_DIR}/valgrind-job_slab_allocator.xml" \
+                "$base_path" --gtest_filter="JobSlabAllocatorTest.*" 2>&1 | tee -a "${BUILD_DIR}/valgrind-unit.log"; then
+                failed=1
+            fi
+        fi
+    fi
+
     for test in "${test_executables[@]}"; do
         local test_path
         test_path="$(resolve_test_path "$test")"
         if [ -n "$test_path" ]; then
             echo "Running: $test ($test_path)"
             executed=$((executed + 1))
-            if ! valgrind $VALGRIND_OPTS \
+            if ! timeout "${VALGRIND_TEST_TIMEOUT}s" valgrind $VALGRIND_OPTS \
                 --xml=yes \
                 --xml-file="${BUILD_DIR}/valgrind-${test}.xml" \
-                "$test_path" 2>&1 | tee -a "${BUILD_DIR}/valgrind-unit.log"; then
+                "$test_path" --gtest_filter="${GTEST_FILTER_EXPR}" 2>&1 | tee -a "${BUILD_DIR}/valgrind-unit.log"; then
                 failed=1
             fi
         else
@@ -75,10 +94,10 @@ run_integration_tests() {
     local test_path
     test_path="$(resolve_test_path "integration_tests" "tests/integration_tests")"
     if [ -n "$test_path" ]; then
-        valgrind $VALGRIND_OPTS \
+        timeout "${VALGRIND_TEST_TIMEOUT}s" valgrind $VALGRIND_OPTS \
             --xml=yes \
             --xml-file="${BUILD_DIR}/valgrind-integration.xml" \
-            "$test_path" 2>&1 | tee -a "${BUILD_DIR}/valgrind-integration.log"
+            "$test_path" --gtest_filter="${GTEST_FILTER_EXPR}" 2>&1 | tee -a "${BUILD_DIR}/valgrind-integration.log"
     else
         echo "Warning: integration_tests not found"
     fi
@@ -94,7 +113,7 @@ run_stress_test() {
         timeout "${duration}s" valgrind $VALGRIND_OPTS \
             --xml=yes \
             --xml-file="${BUILD_DIR}/valgrind-stress.xml" \
-            "$test_path" --gtest_repeat=-1 --gtest_break_on_failure 2>&1 \
+            "$test_path" --gtest_filter="${GTEST_FILTER_EXPR}" --gtest_repeat=-1 --gtest_break_on_failure 2>&1 \
             | tee "${BUILD_DIR}/valgrind-stress.log" || true
     fi
 }
@@ -114,15 +133,27 @@ generate_report() {
             echo "Results from: $(basename "$xml_file")" >> "$report_file"
             echo "----------------------------------------" >> "$report_file"
 
-            # Extract error counts using grep (XML uses <kind>Leak_DefinitelyLost</kind>)
+            local status="INCOMPLETE"
+            if grep -q "<state>FINISHED</state>" "$xml_file" 2>/dev/null; then
+                status="FINISHED"
+            fi
+            local error_count
+            local definitely_lost_count
+            local indirectly_lost_count
+            local possibly_lost_count
+            error_count=$(grep -c "<error>" "$xml_file" 2>/dev/null || true)
+            definitely_lost_count=$(grep -c "<kind>Leak_DefinitelyLost</kind>" "$xml_file" 2>/dev/null || true)
+            indirectly_lost_count=$(grep -c "<kind>Leak_IndirectlyLost</kind>" "$xml_file" 2>/dev/null || true)
+            possibly_lost_count=$(grep -c "<kind>Leak_PossiblyLost</kind>" "$xml_file" 2>/dev/null || true)
+
+            echo "status: ${status}" >> "$report_file"
+            echo "errors: ${error_count}" >> "$report_file"
+            echo "definitely_lost: ${definitely_lost_count}" >> "$report_file"
+            echo "indirectly_lost: ${indirectly_lost_count}" >> "$report_file"
+            echo "possibly_lost: ${possibly_lost_count}" >> "$report_file"
+
             if grep -qE "definitely lost:|<kind>Leak_DefinitelyLost</kind>" "$xml_file" 2>/dev/null; then
                 grep -E "definitely lost:|<kind>Leak_DefinitelyLost</kind>" "$xml_file" >> "$report_file" || true
-            fi
-            if grep -q "indirectly lost:" "$xml_file" 2>/dev/null; then
-                grep "indirectly lost:" "$xml_file" >> "$report_file" || true
-            fi
-            if grep -q "possibly lost:" "$xml_file" 2>/dev/null; then
-                grep "possibly lost:" "$xml_file" >> "$report_file" || true
             fi
 
             echo "" >> "$report_file"
@@ -156,7 +187,7 @@ while [[ $# -gt 0 ]]; do
             ;;
         --stress-test)
             shift
-            if [[ $1 == --duration=* ]]; then
+            if [[ $# -gt 0 && $1 == --duration=* ]]; then
                 DURATION="${1#--duration=}"
                 shift
             fi

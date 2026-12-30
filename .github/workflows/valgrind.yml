@@ -6,6 +6,12 @@ on:
   pull_request:
     branches: [ main ]
   workflow_dispatch:
+    inputs:
+      run_stress_test:
+        description: 'Also run the 1-hour extended stress test job'
+        required: false
+        default: false
+        type: boolean
 
 jobs:
   valgrind:
@@ -46,7 +52,7 @@ jobs:
 
         cmake -B build -G Ninja \
           -DCMAKE_BUILD_TYPE=Debug \
-          -DCMAKE_CXX_FLAGS="-g -O0" \
+          -DCMAKE_CXX_FLAGS="-g -O1" \
           -DKCENON_WITH_COMMON_SYSTEM=$BUILD_WITH_COMMON \
           -DBUILD_TESTING=ON \
           -DBUILD_INTEGRATION_TESTS=ON \
@@ -83,7 +89,17 @@ jobs:
 
     - name: Check for Memory Leaks
       run: |
-        if grep -q "definitely lost: [1-9]\|<kind>Leak_DefinitelyLost</kind>" build/valgrind-report.txt 2>/dev/null; then
+        if [ ! -f build/valgrind-report.txt ] || ! grep -q "status: FINISHED" build/valgrind-report.txt; then
+          echo "::error::No completed Valgrind XML results found!"
+          cat build/valgrind-report.txt || true
+          exit 1
+        fi
+        if grep -q "status: INCOMPLETE" build/valgrind-report.txt; then
+          echo "::error::Incomplete or timed-out Valgrind runs detected!"
+          cat build/valgrind-report.txt
+          exit 1
+        fi
+        if grep -qE "definitely lost: [1-9]|definitely_lost: [1-9]|<kind>Leak_DefinitelyLost</kind>" build/valgrind-report.txt; then
           echo "::error::Memory leaks detected!"
           cat build/valgrind-report.txt
           exit 1
@@ -94,8 +110,8 @@ jobs:
     name: Extended Stress Test
     runs-on: ubuntu-24.04
     timeout-minutes: 120
-    # Only run on manual trigger
-    if: github.event_name == 'workflow_dispatch'
+    # Only run when explicitly requested on manual trigger
+    if: github.event_name == 'workflow_dispatch' && inputs.run_stress_test == true
 
     steps:
     - name: Checkout code
@@ -126,7 +142,7 @@ jobs:
 
         cmake -B build -G Ninja \
           -DCMAKE_BUILD_TYPE=Debug \
-          -DCMAKE_CXX_FLAGS="-g -O0" \
+          -DCMAKE_CXX_FLAGS="-g -O1" \
           -DKCENON_WITH_COMMON_SYSTEM=$BUILD_WITH_COMMON \
           -DBUILD_TESTING=ON \
           -DCMAKE_PREFIX_PATH="/usr"
@@ -141,5 +157,5 @@ jobs:
       uses: actions/upload-artifact@v7
       with:
         name: valgrind-stress-results
-        path: build/valgrind-stress-*.xml
+        path: build/valgrind-stress*.xml
         retention-days: 30
