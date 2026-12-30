@@ -182,15 +182,32 @@ Note: In 3-repetition mean runs (`queue_contention_benchmark --benchmark_repetit
 
 ---
 
+### 2.4 End-to-End Pool, Lifecycle & Alloc-Inclusive Baselines (`#830`, Apple M4 Max)
+
+Measured on Apple M4 Max (14 physical/logical cores, `Darwin 27.4.0 arm64`, `AppleClang 21.0.0.21000503`, `Release -O3 -DNDEBUG`) as the pre-`#827`–`#829` baseline for Epic `#826`:
+
+- **End-to-End Batch Throughput (`BM_JobThroughputE2E`, 3 reps median)**:
+  - `1P/4W/0us`: `2.76 ms` (`3.62M/s`), `1P/8W/0us`: `2.56 ms` (`3.90M/s`), `4P/4W/0us`: `3.30 ms` (`3.03M/s`), `4P/8W/0us`: `3.59 ms` (`2.79M/s`), `8P/8W/0us`: `2.37 ms` (`4.23M/s`)
+  - `1P/8W/1us`: `3.72 ms` (`2.69M/s`), `4P/8W/1us`: `4.54 ms` (`2.20M/s`), `8P/8W/1us`: `3.54 ms` (`2.82M/s`)
+  - `1P/4W/10us`: `5.31 ms` (`376.5K/s`), `1P/8W/10us`: `2.70 ms` (`742.0K/s`), `8P/8W/10us`: `2.79 ms` (`716.9K/s`), `1P/8W/100us`: `2.59 ms` (`77.3K/s`)
+- **Thread Pool Lifecycle (`BM_ThreadPoolLifecycle`, 3 reps median)**: `1W` = `22.75 us`, `2W` = `37.95 us`, `4W` = `67.61 us`, `8W` = `140.05 us`, `16W` = `441.24 us`
+- **Alloc-Inclusive Queue Pairs (`BM_AllocEnqueueThenDequeue`, 3 reps median)**: `mutex_queue` `35.38M/s` (1T) / `6.49M/s` (4T) / `5.37M/s` (8T) / `10.19M/s` (16T); `lockfree_queue` `35.94M/s` (1T) / `13.69M/s` (4T) / `9.49M/s` (8T) / `8.47M/s` (16T); `adaptive_queue_lockfree_mode` `22.94M/s` (1T) / `17.79M/s` (4T) / `9.49M/s` (8T) / `8.37M/s` (16T)
+
+---
+
 ## How to Run Benchmarks
 
 ```bash
 cd thread_system
-cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_WITH_COMMON_SYSTEM=ON -DBUILD_BENCHMARKS=ON -DBUILD_TESTING=OFF -DBUILD_INTEGRATION_TESTS=OFF
+cmake -B build -DCMAKE_BUILD_TYPE=Release -DBUILD_WITH_COMMON_SYSTEM=ON -DTHREAD_BUILD_BENCHMARKS=ON -DTHREAD_BUILD_EXTERNAL_BENCHMARKS=OFF -DBUILD_TESTING=OFF -DBUILD_INTEGRATION_TESTS=OFF
 cmake --build build --target gbench_thread_pool queue_contention_benchmark -j
 ./build/bin/gbench_thread_pool --benchmark_format=json --benchmark_out=current.json --benchmark_min_time=0.1s
 python3 scripts/benchmark_compare.py baseline-reference.json current.json
 python3 scripts/check_performance_regression.py --current current.json --baseline baseline-reference.json --threshold 5.0 --output regression-report.md
+
+# Optional same-machine external comparison (oneTBB, Taskflow, BS::thread_pool, moodycamel::ConcurrentQueue):
+cmake -B build-ext -DCMAKE_BUILD_TYPE=Release -DKCENON_WITH_COMMON_SYSTEM=ON -DTHREAD_BUILD_BENCHMARKS=OFF -DTHREAD_BUILD_EXTERNAL_BENCHMARKS=ON
+cmake --build build-ext --target pool_comparison_benchmark queue_comparison_benchmark -j
 ```
 
 ---

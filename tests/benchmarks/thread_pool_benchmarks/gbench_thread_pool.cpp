@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <memory>
 #include <mutex>
+#include <thread>
 #include <vector>
 
 using namespace kcenon::thread;
@@ -191,5 +192,172 @@ static void BM_ScalingEfficiency(benchmark::State& state) {
     }
 }
 BENCHMARK(BM_ScalingEfficiency)->Arg(1)->Arg(2)->Arg(4)->Arg(8)->Arg(16);
+
+namespace {
+
+void busy_wait_us(size_t duration_us) {
+    if (duration_us == 0) {
+        return;
+    }
+    const auto target = std::chrono::steady_clock::now() + std::chrono::microseconds(duration_us);
+    while (std::chrono::steady_clock::now() < target) {
+        benchmark::ClobberMemory();
+    }
+}
+
+}  // namespace
+
+// End-to-end throughput benchmark: submits fixed batches from 1/4/8 producer
+// threads and awaits full worker completion inside the timed loop.
+static void BM_JobThroughputE2E(benchmark::State& state) {
+    const size_t num_producers = static_cast<size_t>(state.range(0));
+    const size_t num_workers = static_cast<size_t>(state.range(1));
+    const size_t job_duration_us = static_cast<size_t>(state.range(2));
+    const size_t total_jobs =
+        (job_duration_us >= 100) ? 200 : ((job_duration_us >= 10) ? 2000 : 10000);
+
+    auto pool = create_pool_with_workers(num_workers);
+    if (pool->start().is_err()) {
+        state.SkipWithError("Failed to start thread_pool");
+        return;
+    }
+
+    std::atomic<size_t> remaining{0};
+    std::mutex done_mutex;
+    std::condition_variable done_cv;
+
+    std::mutex start_mutex;
+    std::condition_variable start_cv;
+    uint64_t generation = 0;
+    bool shutdown_producers = false;
+    std::vector<std::thread> producers;
+
+    auto make_e2e_job = [&]() {
+        return std::make_unique<callback_job>(
+            [&remaining, &done_mutex, &done_cv, job_duration_us]() -> kcenon::common::VoidResult {
+                busy_wait_us(job_duration_us);
+                if (remaining.fetch_sub(1, std::memory_order_acq_rel) == 1) {
+                    std::lock_guard<std::mutex> lock(done_mutex);
+                    done_cv.notify_one();
+                }
+                return kcenon::common::ok();
+            });
+    };
+
+    if (num_producers > 1) {
+        producers.reserve(num_producers);
+        const size_t base = total_jobs / num_producers;
+        const size_t rem = total_jobs % num_producers;
+        for (size_t p = 0; p < num_producers; ++p) {
+            const size_t count = base + (p < rem ? 1 : 0);
+            producers.emplace_back([&, count]() {
+                uint64_t local_gen = 0;
+                while (true) {
+                    {
+                        std::unique_lock<std::mutex> lock(start_mutex);
+                        start_cv.wait(lock, [&]() {
+                            return shutdown_producers || generation > local_gen;
+                        });
+                        if (shutdown_producers) {
+                            return;
+                        }
+                        local_gen = generation;
+                    }
+                    for (size_t i = 0; i < count; ++i) {
+                        while (pool->enqueue(make_e2e_job()).is_err()) {
+                            std::this_thread::yield();
+                        }
+                    }
+                }
+            });
+        }
+    }
+
+    for (auto _ : state) {
+        remaining.store(total_jobs, std::memory_order_release);
+
+        if (num_producers == 1) {
+            for (size_t i = 0; i < total_jobs; ++i) {
+                while (pool->enqueue(make_e2e_job()).is_err()) {
+                    std::this_thread::yield();
+                }
+            }
+        } else {
+            std::lock_guard<std::mutex> lock(start_mutex);
+            ++generation;
+            start_cv.notify_all();
+        }
+
+        std::unique_lock<std::mutex> lock(done_mutex);
+        done_cv.wait(lock, [&]() { return remaining.load(std::memory_order_acquire) == 0; });
+    }
+
+    if (num_producers > 1) {
+        {
+            std::lock_guard<std::mutex> lock(start_mutex);
+            shutdown_producers = true;
+            ++generation;
+            start_cv.notify_all();
+        }
+        for (auto& producer : producers) {
+            producer.join();
+        }
+    }
+
+    pool->stop();
+
+    const double processed = static_cast<double>(state.iterations()) * static_cast<double>(total_jobs);
+    state.SetItemsProcessed(static_cast<int64_t>(processed));
+    state.counters["jobs/sec"] = benchmark::Counter(processed, benchmark::Counter::kIsRate);
+}
+BENCHMARK(BM_JobThroughputE2E)
+    ->Args({1, 4, 0})->Args({1, 4, 1})->Args({1, 4, 10})
+    ->Args({1, 8, 0})->Args({1, 8, 1})->Args({1, 8, 10})->Args({1, 8, 100})
+    ->Args({4, 4, 0})->Args({4, 8, 0})->Args({4, 8, 1})
+    ->Args({8, 8, 0})->Args({8, 8, 1})->Args({8, 8, 10})
+    ->UseRealTime();
+
+// Full thread pool lifecycle benchmark: construct + start() + 1 barrier job + stop().
+static void BM_ThreadPoolLifecycle(benchmark::State& state) {
+    const size_t worker_count = static_cast<size_t>(state.range(0));
+
+    for (auto _ : state) {
+        auto pool = create_pool_with_workers(worker_count);
+        if (pool->start().is_err()) {
+            state.SkipWithError("Failed to start thread_pool");
+            break;
+        }
+
+        std::mutex done_mutex;
+        std::condition_variable done_cv;
+        bool done = false;
+        auto barrier = std::make_unique<callback_job>(
+            [&done_mutex, &done_cv, &done]() -> kcenon::common::VoidResult {
+                {
+                    std::lock_guard<std::mutex> lock(done_mutex);
+                    done = true;
+                }
+                done_cv.notify_one();
+                return kcenon::common::ok();
+            });
+
+        if (pool->enqueue(std::move(barrier)).is_err()) {
+            pool->stop();
+            state.SkipWithError("Failed to enqueue barrier job");
+            break;
+        }
+
+        {
+            std::unique_lock<std::mutex> lock(done_mutex);
+            done_cv.wait(lock, [&]() { return done; });
+        }
+
+        pool->stop();
+        benchmark::DoNotOptimize(pool);
+    }
+
+    state.SetItemsProcessed(state.iterations());
+}
+BENCHMARK(BM_ThreadPoolLifecycle)->Arg(1)->Arg(2)->Arg(4)->Arg(8)->Arg(16)->UseRealTime();
 
 BENCHMARK_MAIN();

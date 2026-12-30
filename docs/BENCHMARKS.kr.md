@@ -20,10 +20,11 @@ category: "PERF"
 
 ## 요약
 
-이 문서는 thread_system의 P0–P3 최적화 로드맵(`#819`–`#822`) 전후 Ubuntu 24.04 CI 인터리브 A/B 측정치, 큐 경합 벤치마크 결과, 그리고 기존 Apple M1 참조 수치를 제공합니다.
+이 문서는 `thread_system`의 P0–P3 최적화 로드맵(`#819`–`#822`) 전후 Ubuntu 24.04 CI 인터리브 A/B 측정치, 큐 경합 벤치마크, 동일 장비 외부 라이브러리 비교(`tests/benchmarks/external_comparison/`), 그리고 격리된 기존 Apple M1 v0.2 참조 수치를 제공합니다.
 
 **주요 CI 측정 환경**: GitHub-hosted `ubuntu-24.04` (4 vCPU, GCC 13, `-O3 -DNDEBUG`)
-**이전 참조 플랫폼**: Apple M1 (8코어) @ 3.2GHz, 16GB RAM, macOS Sonoma
+**외부 비교 측정 환경**: Apple M4 Max (14 물리/논리 코어, `Darwin 27.4.0 arm64`, `AppleClang 21.0.0.21000503`, `-O3 -DNDEBUG`, 5회 반복)
+**격리된 레거시 참조 플랫폼**: Apple M1 (8코어) @ 3.2GHz, 16GB RAM, macOS Sonoma (v0.2 내부 참조 수치만 유지, 타사 비교 추정치 폐기)
 
 **주요 하이라이트 (Ubuntu 24.04 CI P0–P3 적용 후)**:
 - **CI 스레드 풀 처리량**: **3.05M–4.90M jobs/초** (`#820`–`#822` `Performance Benchmark Report`, 최적화 전 `1.54M jobs/초` 대비 +98.31%~+218.51%)
@@ -32,7 +33,7 @@ category: "PERF"
 - **적응형 큐 (Lock-free 모드)**: **13.08M–14.29M pairs/s** (`295.62–314.45 ns`, 4T–16T, Intel Xeon 6975P-C) — 4T–16T 경합에서 뮤텍스 모드 대비 **약 3.5–4.5배**
 - **A/B 회귀 0건**: 모든 단계(`#819`–`#822`) 5라운드 Mann-Whitney U 게이트에서 **의도치 않은 회귀 0건**, `BM_EmptyJobSubmission/8` (`-86.5%`) 및 `BM_JobThroughput/8/0` (`-86.6%`) 누적 **약 7.4배** 가속
 
-> 기존 v0.2 참조 수치(10 워커 기준 1.16M jobs/s, 6 워커 타입 풀 1.24M jobs/s, Apple M1 측정값)는 아래 레거시 참조 표에 병기합니다.
+> 레거시 격리 안내: 기존 v0.2 내부 참조 수치(10 워커 1.16M jobs/s, 6 워커 타입 풀 1.24M jobs/s, Apple M1)는 참고용으로만 보존합니다. 동일 빌드 환경에서 검증되지 않았던 기존 v0.2 외부 라이브러리 비교 표(`Intel TBB ~1.24M/s` 등)는 `#830`에서 폐기하고 아래 재현 가능한 동일 장비 비교 결과로 대체했습니다.
 
 ---
 
@@ -253,17 +254,49 @@ category: "PERF"
 
 ## 라이브러리 비교
 
-### 스레드 풀 라이브러리 비교
+동일 장비 외부 라이브러리 비교 벤치마크는 `-DTHREAD_BUILD_EXTERNAL_BENCHMARKS=ON` (`tests/benchmarks/external_comparison/`)으로 빌드하여 유휴 장비에서 5회 반복(`Release -O3 -DNDEBUG`, C++20)으로 순차 실행했습니다.
 
-| 라이브러리 | 처리량 | 성능 | 평가 | 주요 기능 |
-|---------|------------|-------------|---------|--------------|
-| **Thread System (타입)** | **1.24M/s** | **107%** | **우수** | 우선순위 스케줄링, 적응형 큐, C++20 |
-| **Intel TBB** | ~1.24M/s | **107%** | **우수** | 업계 표준, work stealing |
-| **Thread System (표준)** | **1.16M/s** | **100%** | **기준선** | 적응형 큐, 검증된 성능 |
-| Boost.Thread Pool | ~1.09M/s | **94%** | 좋음 | 헤더 전용, 이식성 |
-| OpenMP | ~1.06M/s | **92%** | 좋음 | 컴파일러 지시문, 사용 용이 |
-| Microsoft PPL | ~1.02M/s | **88%** | 좋음 | Windows 전용 |
-| std::async | ~267K/s | **23%** | 제한적 | 표준 라이브러리, 기본 기능 |
+> 기존 Apple M1 v0.2 타사 비교 표(`Intel TBB ~1.24M/s`, `Boost.Thread Pool`, `OpenMP`, `Microsoft PPL`, `std::async`)는 서로 다른 하네스의 미검증 추정치를 혼합하고 있어 `#830`에서 폐기했습니다. 재현 가능한 동일 장비 실측 결과는 다음과 같습니다.
+
+### 스레드 풀 라이브러리 비교 (`pool_comparison_benchmark`)
+
+**측정 환경**: Apple M4 Max (14 물리 / 14 논리 코어, NUMA 1노드), `Darwin 27.4.0 (arm64)`, `AppleClang 21.0.0.21000503`
+
+| 시나리오 | 생산자 / 워커 | `thread_system` 중앙값 (CV%, 처리량) | `oneTBB` 중앙값 (처리량) | `Taskflow` 중앙값 (처리량) | `BS::thread_pool` 중앙값 (처리량) |
+|---|---:|---:|---:|---:|---:|
+| `coarse_50us_1000tasks_4w` | 1P / 4W | **12.65 ms** (0.24%, 79.04K/s) | 12.83 ms (77.93K/s) | 12.65 ms (79.08K/s) | 12.58 ms (79.47K/s) |
+| `coarse_100us_500tasks_4w` | 1P / 4W | **12.56 ms** (0.45%, 39.82K/s) | 12.71 ms (39.34K/s) | 12.54 ms (39.86K/s) | 12.55 ms (39.84K/s) |
+| `coarse_50us_1000tasks_8w` | 1P / 8W | **6.45 ms** (0.12%, 155.13K/s) | 6.82 ms (146.64K/s) | 6.46 ms (154.70K/s) | 6.49 ms (154.04K/s) |
+| `coarse_100us_500tasks_8w` | 1P / 8W | **6.40 ms** (0.09%, 78.08K/s) | 6.60 ms (75.79K/s) | 6.42 ms (77.84K/s) | 6.42 ms (77.87K/s) |
+| `coarse_50us_1000tasks_16w` | 1P / 16W | **3.81 ms** (0.66%, 262.44K/s) | 4.64 ms (215.51K/s) | 3.93 ms (254.47K/s) | 3.81 ms (262.65K/s) |
+| `coarse_100us_500tasks_16w` | 1P / 16W | **3.73 ms** (0.51%, 134.12K/s) | 3.98 ms (125.50K/s) | 3.84 ms (130.17K/s) | 3.71 ms (134.92K/s) |
+| `fine_0us_10k_1P_8W` | 1P / 8W | 2.03 ms (2.99%, 4.94M/s) | **334.96 us** (29.85M/s) | 3.10 ms (3.22M/s) | 22.44 ms (445.62K/s) |
+| `fine_0us_10k_8P_8W` | 8P / 8W | **2.23 ms** (11.53%, 4.49M/s) | 5.65 ms (1.77M/s) | 3.42 ms (2.93M/s) | 2.54 ms (3.93M/s) |
+| `fine_1us_4k_1P_8W` | 1P / 8W | **1.05 ms** (11.65%, 3.82M/s) | 1.98 ms (2.02M/s) | 1.12 ms (3.56M/s) | 7.08 ms (564.76K/s) |
+| `fine_1us_4k_8P_8W` | 8P / 8W | **1.41 ms** (5.06%, 2.83M/s) | 2.95 ms (1.36M/s) | 1.82 ms (2.20M/s) | 4.11 ms (972.78K/s) |
+| `nested_fork_join_64x64_1us` | 1P / 8W | 1.52 ms (3.77%, 2.70M/s) | **639.38 us** (6.41M/s) | 777.54 us (5.27M/s) | 4.42 ms (927.21K/s) |
+| `static_dag_16stage_4branch_x20` | 1P / 8W | 5.90 ms (0.96%, 274.81K/s) | 311.12 us (5.21M/s) | **286.50 us** (5.65M/s) | N/A |
+
+### 동시성 큐 비교 (`queue_comparison_benchmark`)
+
+큐별 순서 보장 의미가 다릅니다. `job_queue`는 뮤텍스 기반 엄격한 선입선출을 보장하며, `detail::lockfree_job_queue`는 세그먼트 순서 MPMC를, `adaptive_job_queue`는 모드에 따라 엄격한 선입선출(`accuracy_first`) 또는 lock-free MPMC(`performance_first`)를 선택하고, `moodycamel::ConcurrentQueue`는 생산자별 선입선출을 제공합니다.
+
+| 측정 모드 | 스레드 | `job_queue` | `detail::lockfree_job_queue` | `adaptive (accuracy_first)` | `adaptive (performance_first)` | `moodycamel::ConcurrentQueue` |
+|---|---:|---:|---:|---:|---:|---:|
+| 포인터 재순환 | 1T | 88.91M/s | 82.10M/s | 67.53M/s | 31.71M/s | **108.97M/s** |
+| 포인터 재순환 | 4T | 20.96M/s | **24.62M/s** | 15.30M/s | 23.15M/s | 18.68M/s |
+| 포인터 재순환 | 8T | **26.24M/s** | 11.47M/s | 19.56M/s | 9.87M/s | 9.46M/s |
+| 포인터 재순환 | 16T | **31.23M/s** | 11.14M/s | 23.65M/s | 10.99M/s | 9.46M/s |
+| 할당 포함 (`std::make_unique<job>`) | 1T | 33.95M/s | 33.34M/s | 30.39M/s | 19.64M/s | **38.15M/s** |
+| 할당 포함 (`std::make_unique<job>`) | 4T | 5.98M/s | 16.62M/s | 5.37M/s | **17.07M/s** | 15.83M/s |
+| 할당 포함 (`std::make_unique<job>`) | 8T | 5.14M/s | **9.58M/s** | 4.37M/s | 9.38M/s | 8.75M/s |
+| 할당 포함 (`std::make_unique<job>`) | 16T | 8.56M/s | 10.02M/s | 7.79M/s | **10.12M/s** | 8.65M/s |
+
+**핵심 관찰 (`#827`–`#829` 적용 전 기준선)**:
+- 거친 단위 작업(`50 us`, `100 us`)에서는 8W까지 `oneTBB`, `Taskflow`, `BS::thread_pool`과 1–2% 이내의 동등 성능을 보이며 16W에서는 `oneTBB`보다 빠릅니다(`3.81 ms` vs `4.64 ms`).
+- 8P/8W 다중 생산자 미세 작업(`fine_0us_10k_8P_8W`, `fine_1us_4k_8P_8W`)에서는 `thread_system`이 비교 대상 라이브러리보다 높은 처리량을 기록했습니다.
+- 단일 생산자 0us 폭주(`334.96 us` vs `2.03 ms`)와 중첩 fork-join(`639.38 us` / `777.54 us` vs `1.52 ms`), 정적 DAG 재사용(`286.50 us` vs `5.90 ms`) 격차는 에픽 `#826` 후속 이슈(`#827`–`#829`)에서 다룹니다.
+- 작업 할당을 포함하면 모든 큐의 단일 스레드 처리량이 약 2.5배 낮아지며, 4T–16T 고경합 구간에서는 세그먼트 lock-free 큐(`16.62M/s` vs `5.98M/s`, 4T)가 뚜렷한 우위를 보입니다.
 
 ### 로거 성능 비교 (레거시 참조)
 
@@ -438,9 +471,9 @@ worker->set_batch_processing(true, 32);  // 한 번에 최대 32개 작업 배�
    - `adaptive_job_queue`의 자동 큐 전략 선택 및 `performance_first` 모드 `13.08M–14.29M pairs/s` 달성
    - 별도 구성 없는 자동 최적화
 
-3. **우수한 스케일링**
-   - 8 워커에서 96% 효율 (Apple M1 참조)
-   - 하드웨어 스레드까지 선형에 가까운 스케일링
+3. **검증된 외부 비교 기준선**
+   - 동일 장비 비교 하네스(`tests/benchmarks/external_comparison/`)로 `oneTBB`, `Taskflow`, `BS::thread_pool`, `moodycamel::ConcurrentQueue`를 직접 비교
+   - 거친 작업(`50 us`–`100 us`) 및 다중 생산자(`8P/8W`) 워크로드에서 동등 이상의 성능을 확인하고, 단일 생산자 0us·fork-join·DAG 재사용 격차를 식별
 
 4. **유연한 아키텍처**
    - O(1) 에이징 추적 해제 및 고정 `job_types` 큐 (`typed_thread_pool`)
@@ -456,5 +489,5 @@ worker->set_batch_processing(true, 32);  // 한 번에 최대 32개 작업 배�
 
 ---
 
-**최종 업데이트**: 2026-12-20
+**최종 업데이트**: 2026-12-30
 **관리자**: kcenon@naver.com
