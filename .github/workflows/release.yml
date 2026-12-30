@@ -10,7 +10,7 @@ permissions:
 
 jobs:
   release:
-    uses: kcenon/common_system/.github/workflows/release-template.yml@c7d9462bd1dec383368205e1dbbd2c470c72d8fc
+    uses: kcenon/common_system/.github/workflows/release-template.yml@ddd690782e53f5a30f47fb80aa7818c6630547cd
     with:
       project-name: thread_system
       vcpkg-enabled: true
