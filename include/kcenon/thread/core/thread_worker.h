@@ -18,6 +18,7 @@
 #include <kcenon/thread/core/cancellation_token.h>
 #include <kcenon/thread/utils/convert_string.h>
 #include <kcenon/thread/forward.h>
+#include <kcenon/thread/interfaces/pool_queue_adapter.h>
 #include <kcenon/thread/interfaces/thread_context.h>
 #include "worker_policy.h"
 #include <kcenon/thread/metrics/thread_pool_metrics.h>
@@ -95,6 +96,15 @@ namespace kcenon::thread
 		 * the queue for new jobs and process them.
 		 */
 		auto set_job_queue(std::shared_ptr<job_queue> job_queue) -> void;
+
+		/**
+		 * @brief Sets the @c pool_queue_adapter_interface that this worker should process.
+		 * @param adapter A shared pointer to the queue adapter containing jobs.
+		 *
+		 * When the adapter wraps a @c job_queue (returns non-null from @c get_job_queue()),
+		 * delegates to @c set_job_queue() to keep the zero-overhead mutex fast path.
+		 */
+		auto set_queue_adapter(std::shared_ptr<pool_queue_adapter_interface> adapter) -> void;
 
 		/**
 		 * @brief Sets the thread context for this worker.
@@ -324,6 +334,11 @@ namespace kcenon::thread
 		std::shared_ptr<job_queue> job_queue_;
 
 		/**
+		 * @brief Optional queue adapter used when job_queue_ is null (policy/adaptive/lock-free queues).
+		 */
+		std::shared_ptr<pool_queue_adapter_interface> queue_adapter_;
+
+		/**
 		 * @brief The thread context providing access to logging and monitoring services.
 		 *
 		 * This context enables the worker to log messages and report metrics
@@ -486,6 +501,11 @@ namespace kcenon::thread
 		std::shared_ptr<job_queue> worker_cached_queue_;
 
 		/**
+		 * @brief Worker-thread cache of @c queue_adapter_ synced under @c queue_mutex_.
+		 */
+		std::shared_ptr<pool_queue_adapter_interface> worker_cached_adapter_;
+
+		/**
 		 * @brief Generation corresponding to @c worker_cached_queue_.
 		 */
 		std::uint64_t worker_cached_generation_{0};
@@ -540,6 +560,13 @@ namespace kcenon::thread
 		 * @brief Number of workers in the owning pool (for adaptive batch sizing).
 		 */
 		std::atomic<std::size_t> pool_worker_count_{1};
+
+		/**
+		 * @brief Atomically replaces job_queue_ / queue_adapter_ after waiting for active job completion.
+		 */
+		auto replace_queue(
+			std::shared_ptr<job_queue> next_queue,
+			std::shared_ptr<pool_queue_adapter_interface> next_adapter) -> void;
 
 		/**
 		 * @brief Try to get a job from local deque first, then global queue.

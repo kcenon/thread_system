@@ -12,6 +12,7 @@
 
 #pragma once
 
+#include <chrono>
 #include <memory>
 #include <vector>
 #include <string>
@@ -136,6 +137,49 @@ public:
      * @return Const reference to scheduler_interface
      */
     [[nodiscard]] virtual auto get_scheduler() const -> const scheduler_interface& = 0;
+
+    /**
+     * @brief Dequeues up to @p max_batch jobs into @p out without blocking.
+     * @param out Destination buffer receiving dequeued jobs.
+     * @param max_batch Maximum number of jobs to extract.
+     * @param worker_count Active worker count hint for fair batch sizing.
+     * @return Number of jobs appended to @p out.
+     */
+    [[nodiscard]] virtual auto dequeue_batch_into(
+        std::vector<std::unique_ptr<job>>& out,
+        std::size_t max_batch,
+        std::size_t worker_count = 1) -> std::size_t {
+        (void)worker_count;
+        std::size_t extracted = 0;
+        while (extracted < max_batch) {
+            auto result = try_dequeue();
+            if (result.is_err() || !result.value()) {
+                break;
+            }
+            out.push_back(std::move(result.value()));
+            ++extracted;
+        }
+        return extracted;
+    }
+
+    /**
+     * @brief Attempts to dequeue a job, waiting up to @p timeout if empty.
+     * @param timeout Maximum duration to wait for work.
+     * @return Dequeued job or error when stopped/empty/timed out.
+     */
+    [[nodiscard]] virtual auto dequeue_wait_for(std::chrono::nanoseconds timeout)
+        -> common::Result<std::unique_ptr<job>> {
+        (void)timeout;
+        return try_dequeue();
+    }
+
+    /**
+     * @brief Clears stopped state so a restarted pool can reuse this adapter.
+     * @return true if the underlying adapter supports restarting, false otherwise.
+     */
+    [[nodiscard]] virtual auto reset_stop() -> bool {
+        return false;
+    }
 };
 
 } // namespace kcenon::thread

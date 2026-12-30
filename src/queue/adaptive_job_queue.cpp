@@ -6,6 +6,10 @@
 
 #include <thread>
 
+#if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
+#include <emmintrin.h>
+#endif
+
 namespace kcenon::thread {
 
 // ============================================
@@ -197,6 +201,93 @@ auto adaptive_job_queue::try_dequeue() -> common::Result<std::unique_ptr<job>> {
     }
 
     return result;
+}
+
+auto adaptive_job_queue::dequeue_batch_into(
+    std::vector<std::unique_ptr<job>>& out,
+    std::size_t max_batch,
+    std::size_t worker_count) -> std::size_t {
+    if (max_batch == 0 || stopped_.load(std::memory_order_acquire)) {
+        return 0;
+    }
+
+    const std::size_t stripe = thread_stripe_index();
+    if (policy_ == policy::accuracy_first) {
+        const std::size_t extracted = mutex_queue_->dequeue_batch_into(out, max_batch, worker_count);
+        if (extracted > 0) {
+            stats_stripes_[stripe].dequeues.fetch_add(extracted, std::memory_order_relaxed);
+        }
+        return extracted;
+    }
+
+    std::size_t extracted = 0;
+    if (current_mode_.load(std::memory_order_acquire) == mode::mutex) {
+        extracted = mutex_queue_->dequeue_batch_into(out, max_batch, worker_count);
+        if (extracted == 0) {
+            extracted = lockfree_queue_->dequeue_batch_into(out, max_batch, worker_count);
+        }
+    } else {
+        extracted = lockfree_queue_->dequeue_batch_into(out, max_batch, worker_count);
+        if (extracted == 0) {
+            extracted = mutex_queue_->dequeue_batch_into(out, max_batch, worker_count);
+        }
+    }
+
+    if (extracted > 0) {
+        const auto prev = stats_stripes_[stripe].dequeues.fetch_add(
+            extracted, std::memory_order_relaxed);
+        if (policy_ == policy::balanced &&
+            ((prev + extracted) >> 8) != (prev >> 8)) {
+            maybe_adapt_mode();
+        }
+    }
+
+    return extracted;
+}
+
+auto adaptive_job_queue::spin_wait_dequeue(int spin_count, const std::atomic<bool>& stop_flag)
+    -> common::Result<std::unique_ptr<job>> {
+    if (stopped_.load(std::memory_order_acquire)) {
+        return common::error_info{
+            static_cast<int>(error_code::queue_stopped), "Queue is stopped", "thread_system"};
+    }
+
+    if (current_mode_.load(std::memory_order_acquire) == mode::lock_free) {
+        auto res = lockfree_queue_->spin_wait_dequeue(spin_count, stop_flag);
+        if (res.is_ok()) {
+            const std::size_t stripe = thread_stripe_index();
+            const auto count = stats_stripes_[stripe].dequeues.fetch_add(1, std::memory_order_relaxed) + 1;
+            if (policy_ == policy::balanced && (count & kAdaptSampleMask) == 0) {
+                maybe_adapt_mode();
+            }
+            return res;
+        }
+        return mutex_queue_->try_dequeue();
+    }
+
+    for (int i = 0; i < spin_count; ++i) {
+        if (stop_flag.load(std::memory_order_acquire) || stopped_.load(std::memory_order_acquire)) {
+            break;
+        }
+        if (mutex_queue_->has_pending_work_relaxed()) {
+            auto res = try_dequeue();
+            if (res.is_ok()) {
+                return res;
+            }
+        } else {
+#if defined(_MSC_VER) && (defined(_M_IX86) || defined(_M_X64))
+            _mm_pause();
+#elif defined(__x86_64__) || defined(__i386__)
+            __builtin_ia32_pause();
+#elif defined(__aarch64__) || defined(__arm__)
+            __asm__ __volatile__("yield");
+#else
+            std::this_thread::yield();
+#endif
+        }
+    }
+
+    return try_dequeue();
 }
 
 auto adaptive_job_queue::empty() const -> bool {

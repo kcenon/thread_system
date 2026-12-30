@@ -71,6 +71,18 @@ public:
         return queue_->try_dequeue();
     }
 
+    [[nodiscard]] auto dequeue_batch_into(
+        std::vector<std::unique_ptr<job>>& out,
+        std::size_t max_batch,
+        std::size_t worker_count = 1) -> std::size_t override {
+        return queue_->dequeue_batch_into(out, max_batch, worker_count);
+    }
+
+    [[nodiscard]] auto dequeue_wait_for(std::chrono::nanoseconds timeout)
+        -> common::Result<std::unique_ptr<job>> override {
+        return queue_->dequeue_wait_for(timeout);
+    }
+
     [[nodiscard]] auto empty() const -> bool override {
         return queue_->empty();
     }

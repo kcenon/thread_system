@@ -212,21 +212,18 @@ namespace kcenon::thread
 		           const thread_context& context = thread_context());
 
 		/**
-		 * @brief Constructs a new @c thread_pool instance with a policy_queue adapter.
+		 * @brief Constructs a new @c thread_pool instance with a queue adapter.
 		 * @param thread_title A title or identifier for the thread pool.
-		 * @param queue_adapter A queue adapter wrapping a policy_queue.
+		 * @param queue_adapter A queue adapter wrapping a job_queue, adaptive_job_queue,
+		 *                      lock-free queue, or policy_queue.
 		 * @param context Optional thread context for logging and monitoring (defaults to empty context).
 		 *
-		 * This constructor allows using the new policy-based queue system with thread_pool.
-		 * Use adapters from <kcenon/thread/adapters/policy_queue_adapter.h>.
-		 *
-		 * @note Workers cannot be added to a pool created this way yet. The adapters in
-		 * policy_queue_adapter.h have no job_queue backend, and
-		 * enqueue(std::unique_ptr<thread_worker>&&) returns an error for them, so such
-		 * a pool runs no jobs.
+		 * Enables thread_pool to execute jobs via pool_queue_adapter_interface backends
+		 * including lockfree_queue_adapter, adaptive_queue_adapter, and policy_queue_adapter.
 		 *
 		 * ### Example
 		 * @code
+		 * #include <kcenon/thread/adapters/adaptive_queue_adapter.h>
 		 * #include <kcenon/thread/adapters/policy_queue_adapter.h>
 		 *
 		 * // Create thread_pool with standard_queue (mutex-based, unbounded)
@@ -234,7 +231,7 @@ namespace kcenon::thread
 		 *     "my_pool",
 		 *     make_standard_queue_adapter());
 		 *
-		 * // Or with lock-free queue
+		 * // Or with segmented lock-free queue
 		 * auto fast_pool = std::make_shared<thread_pool>(
 		 *     "fast_pool",
 		 *     make_lockfree_queue_adapter());
@@ -279,6 +276,14 @@ namespace kcenon::thread
 		 * can concurrently dequeue and process jobs.
 		 */
 		[[nodiscard]] auto get_job_queue(void) -> std::shared_ptr<job_queue>;
+
+		/**
+		 * @brief Returns the shared queue adapter used by this thread pool, if configured.
+		 * @return A @c std::shared_ptr<pool_queue_adapter_interface>, or nullptr if the
+		 *         pool uses a direct @c job_queue without an adapter.
+		 */
+		[[nodiscard]] auto get_queue_adapter(void) const
+			-> std::shared_ptr<pool_queue_adapter_interface>;
 
         /**
          * @brief Access aggregated runtime metrics (read-only reference).
@@ -691,7 +696,7 @@ namespace kcenon::thread
 		 * - job_queue: Legacy queue with full feature support
 		 * - policy_queue: New policy-based queue with compile-time configuration
 		 */
-		std::unique_ptr<pool_queue_adapter_interface> queue_adapter_;
+		std::shared_ptr<pool_queue_adapter_interface> queue_adapter_;
 
 		/**
 		 * @brief A collection of worker threads associated with this pool.
