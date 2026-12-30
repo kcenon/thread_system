@@ -48,9 +48,11 @@ jobs:
           -DCMAKE_BUILD_TYPE=Debug \
           -DCMAKE_CXX_FLAGS="-g -O0" \
           -DKCENON_WITH_COMMON_SYSTEM=$BUILD_WITH_COMMON \
-          -DBUILD_TESTS=ON \
+          -DBUILD_TESTING=ON \
+          -DBUILD_INTEGRATION_TESTS=ON \
           -DBUILD_EXAMPLES=OFF \
-          -DBUILD_BENCHMARKS=OFF
+          -DBUILD_BENCHMARKS=OFF \
+          -DCMAKE_PREFIX_PATH="/usr"
 
     - name: Build
       run: cmake --build build --parallel
@@ -81,7 +83,7 @@ jobs:
 
     - name: Check for Memory Leaks
       run: |
-        if grep -q "definitely lost: [1-9]" build/valgrind-report.txt 2>/dev/null; then
+        if grep -q "definitely lost: [1-9]\|<kind>Leak_DefinitelyLost</kind>" build/valgrind-report.txt 2>/dev/null; then
           echo "::error::Memory leaks detected!"
           cat build/valgrind-report.txt
           exit 1
@@ -126,7 +128,8 @@ jobs:
           -DCMAKE_BUILD_TYPE=Debug \
           -DCMAKE_CXX_FLAGS="-g -O0" \
           -DKCENON_WITH_COMMON_SYSTEM=$BUILD_WITH_COMMON \
-          -DBUILD_TESTS=ON
+          -DBUILD_TESTING=ON \
+          -DCMAKE_PREFIX_PATH="/usr"
         cmake --build build --parallel
 
     - name: Run Extended Valgrind Stress Test
