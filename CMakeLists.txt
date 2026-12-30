@@ -52,6 +52,9 @@ option(BUILD_FUZZERS "Build libFuzzer targets (requires Clang)" OFF)
 # Work-stealing option for improved load balancing
 option(THREAD_ENABLE_WORK_STEALING "Enable work-stealing scheduler for load balancing" OFF)
 
+# Thread-local slab allocator option for fixed-size job types
+option(THREAD_ENABLE_JOB_SLAB_ALLOCATOR "Enable thread-local slab allocator for fixed-size job types" ON)
+
 # Opt-in external library comparison benchmarks (oneTBB, Taskflow, BS::thread_pool, moodycamel)
 option(THREAD_BUILD_EXTERNAL_BENCHMARKS "Build opt-in external library comparison benchmarks" OFF)
 
@@ -291,6 +294,7 @@ message(STATUS "  std::format: ${USE_STD_FORMAT}")
 message(STATUS "  Coverage: ${ENABLE_COVERAGE}")
 message(STATUS "  Fuzzers: ${BUILD_FUZZERS}")
 message(STATUS "  Work-stealing: ${THREAD_ENABLE_WORK_STEALING}")
+message(STATUS "  Job slab allocator: ${THREAD_ENABLE_JOB_SLAB_ALLOCATOR}")
 message(STATUS "  External benchmarks: ${THREAD_BUILD_EXTERNAL_BENCHMARKS}")
 message(STATUS "  C++20 Modules: ${THREAD_BUILD_MODULES}")
 message(STATUS "========================================")

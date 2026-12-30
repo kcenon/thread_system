@@ -21,6 +21,7 @@
 #include <vector>
 
 #include "job.h"
+#include "job_slab_allocator.h"
 
 namespace kcenon::thread
 {
@@ -184,6 +185,8 @@ namespace kcenon::thread
 		 */
 		~callback_job(void) override;
 
+		KCENON_THREAD_DEFINE_SLAB_OPERATORS()
+
 		/**
 		 * @brief Executes the appropriate callback function to perform the job's work.
 		 *
@@ -224,6 +227,8 @@ namespace kcenon::thread
 	public:
 		static_assert(std::is_invocable_v<Callable&>,
 		              "inline_callable_job callable must be invocable with no arguments");
+
+		KCENON_THREAD_DEFINE_FINAL_SLAB_OPERATORS(inline_callable_job)
 
 		template <typename Fn>
 		explicit inline_callable_job(Fn&& fn, const std::string& name = "callable_job")

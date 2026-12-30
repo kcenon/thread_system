@@ -13,6 +13,7 @@
  */
 
 #include <kcenon/thread/core/job.h>
+#include <kcenon/thread/core/job_slab_allocator.h>
 #include <kcenon/thread/core/error_handling.h>
 
 #include <functional>
@@ -135,6 +136,8 @@ private:
 template<typename Callable, typename R>
 class typed_future_job final : public job {
 public:
+    KCENON_THREAD_DEFINE_FINAL_SLAB_OPERATORS(typed_future_job)
+
     template<typename Fn,
              typename = std::enable_if_t<std::is_invocable_r_v<R, Fn>>>
     explicit typed_future_job(Fn&& callable, const std::string& name = "future_job")

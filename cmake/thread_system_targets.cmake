@@ -102,6 +102,11 @@ function(create_thread_system_targets)
   if(THREAD_ENABLE_WORK_STEALING)
     target_compile_definitions(thread_system PUBLIC THREAD_WORK_STEALING_ENABLED=1)
   endif()
+  if(THREAD_ENABLE_JOB_SLAB_ALLOCATOR)
+    target_compile_definitions(thread_system PUBLIC THREAD_ENABLE_JOB_SLAB_ALLOCATOR=1)
+  else()
+    target_compile_definitions(thread_system PUBLIC THREAD_ENABLE_JOB_SLAB_ALLOCATOR=0)
+  endif()
 
   # Test-only symbols are compiled into the actual library with its own flags.
   # Installed consumers compare their layout/feature snapshot with these symbols.
