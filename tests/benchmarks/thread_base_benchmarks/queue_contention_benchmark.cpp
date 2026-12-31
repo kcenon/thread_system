@@ -12,10 +12,14 @@
  *   - adaptive_job_queue in mutex mode (policy::accuracy_first)
  *   - adaptive_job_queue in lock-free mode (policy::performance_first)
  *
- * Each benchmark thread takes a job from the shared queue and puts the same
- * job back. The queue is filled before the threads start, so a dequeue rarely
- * finds it empty, and no job is allocated inside the measured loop: the
- * result is the cost of one dequeue plus one enqueue on a contended queue.
+ * Each benchmark includes two variants (Issue #776, #830):
+ *   1. BM_DequeueThenEnqueue: zero-allocation pointer cycling (pairs/s).
+ *      The queue is pre-filled before threads start and no job is allocated or
+ *      destroyed inside the measured loop.
+ *   2. BM_AllocEnqueueThenDequeue: allocation-inclusive enqueue + dequeue.
+ *      Each measured iteration allocates a fresh callback_job, enqueues it, and
+ *      dequeues/destroys one job, exposing heap allocator contention alongside
+ *      queue synchronization overhead.
  *
  * Run with 1, 4, 8 and 16 threads (Issue #776):
  *
@@ -111,18 +115,52 @@ void BM_DequeueThenEnqueue(benchmark::State& state) {
     state.SetItemsProcessed(state.iterations());
     state.counters["empty_dequeues"] = benchmark::Counter(
         static_cast<double>(empty_dequeues), benchmark::Counter::kDefaults);
+    state.counters["alloc_included"] = benchmark::Counter(0.0, benchmark::Counter::kAvgThreads);
+}
+
+template <typename Queue>
+void BM_AllocEnqueueThenDequeue(benchmark::State& state) {
+    auto& queue = *shared_queue<Queue>;
+    std::size_t empty_dequeues = 0;
+
+    for (auto _ : state) {
+        auto fresh = std::make_unique<callback_job>(
+            []() -> kcenon::common::VoidResult { return kcenon::common::ok(); });
+        while (queue.enqueue(std::move(fresh)).is_err()) {
+        }
+
+        auto taken = queue.try_dequeue();
+        if (taken.is_err()) {
+            ++empty_dequeues;
+            continue;
+        }
+        benchmark::DoNotOptimize(taken.value().get());
+    }
+
+    state.SetItemsProcessed(state.iterations());
+    state.counters["empty_dequeues"] = benchmark::Counter(
+        static_cast<double>(empty_dequeues), benchmark::Counter::kDefaults);
+    state.counters["alloc_included"] = benchmark::Counter(1.0, benchmark::Counter::kAvgThreads);
 }
 
 }  // namespace
 
-#define QUEUE_CONTENTION_BENCHMARK(Queue)             \
-    BENCHMARK_TEMPLATE(BM_DequeueThenEnqueue, Queue)  \
-        ->Setup(create_queue<Queue>)                  \
-        ->Teardown(destroy_queue<Queue>)              \
-        ->Threads(1)                                  \
-        ->Threads(4)                                  \
-        ->Threads(8)                                  \
-        ->Threads(16)                                 \
+#define QUEUE_CONTENTION_BENCHMARK(Queue)                 \
+    BENCHMARK_TEMPLATE(BM_DequeueThenEnqueue, Queue)      \
+        ->Setup(create_queue<Queue>)                      \
+        ->Teardown(destroy_queue<Queue>)                  \
+        ->Threads(1)                                      \
+        ->Threads(4)                                      \
+        ->Threads(8)                                      \
+        ->Threads(16)                                     \
+        ->UseRealTime();                                  \
+    BENCHMARK_TEMPLATE(BM_AllocEnqueueThenDequeue, Queue) \
+        ->Setup(create_queue<Queue>)                      \
+        ->Teardown(destroy_queue<Queue>)                  \
+        ->Threads(1)                                      \
+        ->Threads(4)                                      \
+        ->Threads(8)                                      \
+        ->Threads(16)                                     \
         ->UseRealTime()
 
 QUEUE_CONTENTION_BENCHMARK(mutex_queue);

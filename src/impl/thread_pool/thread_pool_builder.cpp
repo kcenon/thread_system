@@ -3,6 +3,9 @@
 // See the LICENSE file in the project root for full license information.
 
 #include <kcenon/thread/core/thread_pool_builder.h>
+#include <kcenon/thread/adapters/adaptive_queue_adapter.h>
+#include <kcenon/thread/adapters/lockfree_queue_adapter.h>
+#include <kcenon/thread/utils/formatter.h>
 
 namespace kcenon::thread
 {
@@ -30,6 +33,7 @@ namespace kcenon::thread
 	thread_pool_builder& thread_pool_builder::with_queue(std::shared_ptr<job_queue> queue)
 	{
 		custom_queue_ = std::move(queue);
+		queue_adapter_.reset();
 		return *this;
 	}
 
@@ -37,6 +41,22 @@ namespace kcenon::thread
 		std::unique_ptr<pool_queue_adapter_interface> adapter)
 	{
 		queue_adapter_ = std::move(adapter);
+		custom_queue_.reset();
+		return *this;
+	}
+
+	thread_pool_builder& thread_pool_builder::with_adaptive_queue(
+		adaptive_job_queue::policy policy)
+	{
+		queue_adapter_ = make_adaptive_queue_adapter(policy);
+		custom_queue_.reset();
+		return *this;
+	}
+
+	thread_pool_builder& thread_pool_builder::with_lockfree_queue()
+	{
+		queue_adapter_ = make_lockfree_queue_adapter();
+		custom_queue_.reset();
 		return *this;
 	}
 
@@ -125,8 +145,19 @@ namespace kcenon::thread
 		for (std::size_t i = 0; i < worker_count; ++i)
 		{
 			auto worker = std::make_unique<thread_worker>(false, context_);
-			worker->set_job_queue(pool->get_job_queue());
-			pool->enqueue(std::move(worker));
+			auto enqueue_result = pool->enqueue(std::move(worker));
+			if (enqueue_result.is_err())
+			{
+				context_.log(
+					common::interfaces::log_level::error,
+					utility_module::formatter::format(
+						"Failed to add worker {} to pool '{}': {}",
+						i,
+						name_,
+						enqueue_result.error().message));
+				reset();
+				return nullptr;
+			}
 		}
 
 		if (circuit_breaker_config_.has_value())
@@ -179,7 +210,10 @@ namespace kcenon::thread
 	std::shared_ptr<thread_pool> thread_pool_builder::build_and_start()
 	{
 		auto pool = build();
-		pool->start();
+		if (pool)
+		{
+			(void)pool->start();
+		}
 		return pool;
 	}
 

@@ -785,36 +785,33 @@ This section compares Thread System's logging performance against industry-stand
 
 ## Comparison with Other Libraries
 
-### Throughput Comparison (Real-world measurements)
+Legacy Apple M1 v0.2 comparison tables (`1.16M/s`, estimated Intel TBB/Boost/OpenMP/PPL throughput and unverified latency breakdowns) were retired in `#830` because they did not use a reproducible same-machine build. See [BENCHMARKS.md](../BENCHMARKS.md#library-comparisons) for full methodology and hardware metadata.
 
-| Library                    | Throughput | Relative Performance | Features               |
-|---------------------------|------------|---------------------|------------------------|
-| **Thread System**         | 1.16M/s    | 100% (baseline)     | Type, logging, C++20, lock-free |
-| Intel TBB                 | ~1.24M/s   | ~107%               | Industry standard, work stealing |
-| Boost.Thread Pool        | ~1.09M/s   | ~94%                | Header-only, portable |
-| std::async                | ~267K/s    | ~23%                | Standard library, basic |
-| Custom (naive)            | ~684K/s    | ~59%                | Simple mutex-based impl |
-| OpenMP                    | ~1.06M/s   | ~92%                | Compiler directives |
-| Microsoft PPL             | ~1.02M/s   | ~88%                | Windows-specific |
+### Same-Machine External Comparison Highlights (`pool_comparison_benchmark`, Apple M4 Max, 5 reps)
 
-### Feature Comparison
+**Hardware**: Apple M4 Max (14 cores), `Darwin 27.4.0 arm64`, `AppleClang 21.0.0.21000503`, `Release -O3 -DNDEBUG`
 
-| Library | Type Support | Logging | C++20 | Cross-Platform | Memory Pool | Error Handling |
-|---------|-----------------|---------|-------|----------------|-------------|----------------|
-| Thread System | ✅ Yes | ✅ Yes | ✅ Yes | ✅ Yes | ❌ No | ✅ Comprehensive |
-| Intel TBB | ✅ Yes | ❌ No | ⚠️ Partial | ✅ Yes | ✅ Yes | ⚠️ Basic |
-| Boost.Thread Pool | ❌ No | ❌ No | ⚠️ Partial | ✅ Yes | ❌ No | ⚠️ Basic |
-| std::async | ❌ No | ❌ No | ✅ Yes | ✅ Yes | ❌ No | ⚠️ Basic |
+| Scenario | `thread_system` | `oneTBB` | `Taskflow` | `BS::thread_pool` |
+|---|---:|---:|---:|---:|
+| `coarse_50us_1000tasks_8w` | **6.45 ms** (155.13K/s) | 6.82 ms (146.64K/s) | 6.46 ms (154.70K/s) | 6.49 ms (154.04K/s) |
+| `coarse_50us_1000tasks_16w` | **3.81 ms** (262.44K/s) | 4.64 ms (215.51K/s) | 3.93 ms (254.47K/s) | 3.81 ms (262.65K/s) |
+| `fine_0us_10k_1P_8W` | 2.03 ms (4.94M/s) | **334.96 us** (29.85M/s) | 3.10 ms (3.22M/s) | 22.44 ms (445.62K/s) |
+| `fine_0us_10k_8P_8W` | **2.23 ms** (4.49M/s) | 5.65 ms (1.77M/s) | 3.42 ms (2.93M/s) | 2.54 ms (3.93M/s) |
+| `fine_1us_4k_8P_8W` | **1.41 ms** (2.83M/s) | 2.95 ms (1.36M/s) | 1.82 ms (2.20M/s) | 4.11 ms (972.78K/s) |
+| `nested_fork_join_64x64_1us` | 1.52 ms (2.70M/s) | **639.38 us** (6.41M/s) | 777.54 us (5.27M/s) | 4.42 ms (927.21K/s) |
+| `static_dag_16stage_4branch_x20` | 5.90 ms (274.81K/s) | 311.12 us (5.21M/s) | **286.50 us** (5.65M/s) | N/A |
 
-### Latency Comparison (μs)
+### Alloc-Inclusive Queue Comparison (`queue_comparison_benchmark`, 5 reps)
 
-| Library | Submission | Execution Start | Total Overhead |
-|---------|------------|-----------------|----------------|
-| Thread System | 77 ns | 96 ns | 173 ns |
-| Intel TBB | ~100 ns | ~90 ns | ~190 ns |
-| Boost.Thread Pool | ~150 ns | ~120 ns | ~270 ns |
-| std::async | ~15.2 μs | ~12.8 μs | ~28.0 μs |
+| Queue | 1T | 4T | 8T | 16T | Semantics |
+|---|---:|---:|---:|---:|---|
+| `job_queue` | 33.95M/s | 5.98M/s | 5.14M/s | 8.56M/s | Strict FIFO (mutex) |
+| `detail::lockfree_job_queue` | 33.34M/s | 16.62M/s | **9.58M/s** | 10.02M/s | Segment-order MPMC |
+| `adaptive_job_queue (performance_first)` | 19.64M/s | **17.07M/s** | 9.38M/s | **10.12M/s** | Segment-order MPMC |
+| `moodycamel::ConcurrentQueue` | **38.15M/s** | 15.83M/s | 8.75M/s | 8.65M/s | Per-producer FIFO |
+
+Reproduce locally with `-DTHREAD_BUILD_EXTERNAL_BENCHMARKS=ON` (`tests/benchmarks/external_comparison/README.md`).
 
 ---
 
-*Last Updated: 2025-10-20*
+*Last Updated: 2026-12-30*

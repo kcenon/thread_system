@@ -11,6 +11,8 @@
 
 #pragma once
 
+#include <kcenon/thread/adapters/detail/queue_wait_parker.h>
+#include <kcenon/thread/adapters/lockfree_queue_adapter.h>
 #include <kcenon/thread/interfaces/pool_queue_adapter.h>
 #include <kcenon/thread/policies/policy_queue.h>
 #include <kcenon/thread/utils/formatter.h>
@@ -59,14 +61,16 @@ public:
      * @brief Construct adapter with new policy_queue using default policies
      */
     policy_queue_adapter()
-        : queue_(std::make_unique<queue_type>()) {}
+        : queue_(std::make_unique<queue_type>())
+        , fallback_parker_(create_fallback_parker()) {}
 
     /**
      * @brief Construct adapter with bound policy
      * @param bound_policy Bound policy configuration
      */
     explicit policy_queue_adapter(BoundPolicy bound_policy)
-        : queue_(std::make_unique<queue_type>(std::move(bound_policy))) {}
+        : queue_(std::make_unique<queue_type>(std::move(bound_policy)))
+        , fallback_parker_(create_fallback_parker()) {}
 
     /**
      * @brief Construct adapter with all policies
@@ -80,14 +84,16 @@ public:
         : queue_(std::make_unique<queue_type>(
             std::move(sync_policy),
             std::move(bound_policy),
-            std::move(overflow_policy))) {}
+            std::move(overflow_policy)))
+        , fallback_parker_(create_fallback_parker()) {}
 
     /**
      * @brief Construct adapter with existing policy_queue
      * @param queue Unique pointer to policy_queue
      */
     explicit policy_queue_adapter(std::unique_ptr<queue_type> queue)
-        : queue_(std::move(queue)) {}
+        : queue_(std::move(queue))
+        , fallback_parker_(create_fallback_parker()) {}
 
     ~policy_queue_adapter() override = default;
 
@@ -100,26 +106,80 @@ public:
     policy_queue_adapter& operator=(policy_queue_adapter&&) = default;
 
     [[nodiscard]] auto enqueue(std::unique_ptr<job>&& j) -> common::VoidResult override {
-        return queue_->enqueue(std::move(j));
+        if (is_stopped()) {
+            return common::error_info{
+                static_cast<int>(error_code::queue_stopped),
+                "Queue is stopped",
+                "thread_system"
+            };
+        }
+        auto result = queue_->enqueue(std::move(j));
+        if (result.is_ok() && fallback_parker_) {
+            fallback_parker_->notify_one();
+        }
+        return result;
     }
 
     [[nodiscard]] auto enqueue_batch(std::vector<std::unique_ptr<job>>&& jobs) -> common::VoidResult override {
-        // policy_queue doesn't have enqueue_batch, so we implement it as a loop
+        if (is_stopped()) {
+            return common::error_info{
+                static_cast<int>(error_code::queue_stopped),
+                "Queue is stopped",
+                "thread_system"
+            };
+        }
+        std::size_t enqueued = 0;
         for (auto& j : jobs) {
             auto result = queue_->enqueue(std::move(j));
             if (result.is_err()) {
+                if (enqueued > 0 && fallback_parker_) {
+                    fallback_parker_->notify_for_batch(enqueued);
+                }
                 return result;
             }
+            ++enqueued;
+        }
+        if (enqueued > 0 && fallback_parker_) {
+            fallback_parker_->notify_for_batch(enqueued);
         }
         return common::ok();
     }
 
     [[nodiscard]] auto dequeue() -> common::Result<std::unique_ptr<job>> override {
+        if (fallback_parker_) {
+            return fallback_parker_->park_and_dequeue(
+                [this]() { return queue_->try_dequeue(); },
+                [this]() { return queue_->empty(); });
+        }
         return queue_->dequeue();
     }
 
     [[nodiscard]] auto try_dequeue() -> common::Result<std::unique_ptr<job>> override {
         return queue_->try_dequeue();
+    }
+
+    [[nodiscard]] auto dequeue_batch_into(
+        std::vector<std::unique_ptr<job>>& out,
+        std::size_t max_batch,
+        std::size_t worker_count = 1) -> std::size_t override {
+        const std::size_t extracted =
+            queue_->dequeue_batch_into(out, max_batch, worker_count);
+        if (fallback_parker_ && extracted > 0 &&
+            fallback_parker_->has_sleepers() && !queue_->empty()) {
+            fallback_parker_->notify_one();
+        }
+        return extracted;
+    }
+
+    [[nodiscard]] auto dequeue_wait_for(std::chrono::nanoseconds timeout)
+        -> common::Result<std::unique_ptr<job>> override {
+        if (fallback_parker_) {
+            return fallback_parker_->park_and_dequeue_for(
+                timeout,
+                [this]() { return queue_->try_dequeue(); },
+                [this]() { return queue_->empty(); });
+        }
+        return queue_->dequeue_wait_for(timeout);
     }
 
     [[nodiscard]] auto empty() const -> bool override {
@@ -136,14 +196,39 @@ public:
 
     auto stop() -> void override {
         queue_->stop();
+        if (fallback_parker_) {
+            fallback_parker_->stop();
+        }
     }
 
     [[nodiscard]] auto is_stopped() const -> bool override {
-        return queue_->is_stopped();
+        return queue_->is_stopped() || (fallback_parker_ && fallback_parker_->is_stopped());
+    }
+
+    [[nodiscard]] auto reset_stop() -> bool override {
+        queue_->reset_stop();
+        if (fallback_parker_) {
+            fallback_parker_->reset_stop();
+        }
+        return true;
+    }
+
+    auto notify_waiter() -> void override {
+        if (fallback_parker_) {
+            fallback_parker_->notify_external_one();
+        } else {
+            queue_->notify_waiter();
+        }
     }
 
     [[nodiscard]] auto get_capabilities() const -> queue_capabilities override {
-        return queue_->get_capabilities();
+        auto caps = queue_->get_capabilities();
+        if (fallback_parker_) {
+            caps.supports_blocking_wait = true;
+            caps.supports_batch = true;
+            caps.supports_stop = true;
+        }
+        return caps;
     }
 
     [[nodiscard]] auto to_string() const -> std::string override {
@@ -183,7 +268,16 @@ public:
     }
 
 private:
+    [[nodiscard]] static auto create_fallback_parker()
+        -> std::unique_ptr<detail::queue_wait_parker> {
+        if constexpr (!std::is_same_v<SyncPolicy, policies::mutex_sync_policy>) {
+            return std::make_unique<detail::queue_wait_parker>();
+        }
+        return nullptr;
+    }
+
     std::unique_ptr<queue_type> queue_;
+    std::unique_ptr<detail::queue_wait_parker> fallback_parker_;
 };
 
 // ============================================
@@ -200,9 +294,9 @@ using standard_queue_adapter = policy_queue_adapter<
 >;
 
 /**
- * @brief Adapter for lock-free queue
+ * @brief Adapter for legacy policy_queue lock-free mode (use lockfree_queue_adapter for segmented P3 queue)
  */
-using lockfree_queue_adapter = policy_queue_adapter<
+using policy_lockfree_queue_adapter = policy_queue_adapter<
     policies::lockfree_sync_policy,
     policies::unbounded_policy,
     policies::overflow_reject_policy
@@ -260,16 +354,6 @@ template<typename PolicyQueueType>
     -> std::unique_ptr<pool_queue_adapter_interface>
 {
     return std::make_unique<standard_queue_adapter>();
-}
-
-/**
- * @brief Create a lock-free queue adapter
- * @return Unique pointer to pool_queue_adapter_interface
- */
-[[nodiscard]] inline auto make_lockfree_queue_adapter()
-    -> std::unique_ptr<pool_queue_adapter_interface>
-{
-    return std::make_unique<lockfree_queue_adapter>();
 }
 
 } // namespace kcenon::thread

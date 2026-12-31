@@ -18,6 +18,7 @@
 #include <kcenon/thread/core/cancellation_token.h>
 #include <kcenon/thread/utils/convert_string.h>
 #include <kcenon/thread/forward.h>
+#include <kcenon/thread/interfaces/pool_queue_adapter.h>
 #include <kcenon/thread/interfaces/thread_context.h>
 #include "worker_policy.h"
 #include <kcenon/thread/metrics/thread_pool_metrics.h>
@@ -42,6 +43,13 @@ namespace kcenon::thread::diagnostics
 
 namespace kcenon::thread
 {
+	class thread_pool;
+
+	namespace detail
+	{
+		struct work_stealing_shared_state;
+	}
+
 	/**
 	 * @class thread_worker
 	 * @brief A specialized worker thread that processes jobs from a @c job_queue.
@@ -95,6 +103,15 @@ namespace kcenon::thread
 		 * the queue for new jobs and process them.
 		 */
 		auto set_job_queue(std::shared_ptr<job_queue> job_queue) -> void;
+
+		/**
+		 * @brief Sets the @c pool_queue_adapter_interface that this worker should process.
+		 * @param adapter A shared pointer to the queue adapter containing jobs.
+		 *
+		 * When the adapter wraps a @c job_queue (returns non-null from @c get_job_queue()),
+		 * delegates to @c set_job_queue() to keep the zero-overhead mutex fast path.
+		 */
+		auto set_queue_adapter(std::shared_ptr<pool_queue_adapter_interface> adapter) -> void;
 
 		/**
 		 * @brief Sets the thread context for this worker.
@@ -154,6 +171,16 @@ namespace kcenon::thread
 		[[nodiscard]] lockfree::work_stealing_deque<job*>* get_local_deque() noexcept;
 
 		/**
+		 * @brief Get shared ownership handle to this worker's local deque.
+		 */
+		[[nodiscard]] std::shared_ptr<lockfree::work_stealing_deque<job*>> get_local_deque_shared() const;
+
+		/**
+		 * @brief Associate this worker with its owning thread_pool for nested local pushes.
+		 */
+		void set_owner_pool(thread_pool* pool) noexcept;
+
+		/**
 		 * @brief Set the steal function for finding other workers' deques.
 		 * @param steal_fn Function that returns a job to steal, or nullptr.
 		 *
@@ -162,6 +189,55 @@ namespace kcenon::thread
 		 * workers.
 		 */
 		void set_steal_function(std::function<job*(std::size_t)> steal_fn);
+
+		/**
+		 * @brief Set the batch steal function used to pull a chunk of jobs from peer deques.
+		 */
+		void set_steal_batch_function(
+			std::function<std::size_t(std::size_t, std::vector<job*>&, std::size_t)> steal_batch_fn);
+
+		/**
+		 * @brief Share work-stealing policy runtime state with this worker.
+		 */
+		void set_work_stealing_state(std::shared_ptr<detail::work_stealing_shared_state> state);
+
+		/**
+		 * @brief Check whether caller supplied a custom single-item steal function.
+		 */
+		[[nodiscard]] bool has_custom_steal_function() const;
+
+		/**
+		 * @brief Check lock-free whether lazy work-stealing context has been allocated.
+		 */
+		[[nodiscard]] bool has_stealing_context() const noexcept;
+
+		/**
+		 * @brief Signal immediate stop so queued local jobs are skipped and drained.
+		 */
+		void request_immediate_stop() noexcept;
+
+		/**
+		 * @brief Destroy any unpopped/unstolen jobs left in this worker's local deque.
+		 * @return Number of jobs drained and destroyed.
+		 *
+		 * @note Caller must ensure the worker thread and all peer thieves have stopped.
+		 */
+		auto drain_local_deque() noexcept -> std::size_t;
+
+		/**
+		 * @brief Fast check (valid only on this worker's thread) whether local push is active.
+		 */
+		[[nodiscard]] bool is_local_push_enabled() const noexcept;
+
+		/**
+		 * @brief Return the thread_worker currently executing a burst on this thread, or nullptr.
+		 */
+		[[nodiscard]] static auto current_worker() noexcept -> thread_worker*;
+
+		/**
+		 * @brief Return the owning thread_pool for the worker executing on this thread, or nullptr.
+		 */
+		[[nodiscard]] static auto current_pool() noexcept -> thread_pool*;
 
 		/**
 		 * @brief Get the worker ID.
@@ -324,6 +400,11 @@ namespace kcenon::thread
 		std::shared_ptr<job_queue> job_queue_;
 
 		/**
+		 * @brief Optional queue adapter used when job_queue_ is null (policy/adaptive/lock-free queues).
+		 */
+		std::shared_ptr<pool_queue_adapter_interface> queue_adapter_;
+
+		/**
 		 * @brief The thread context providing access to logging and monitoring services.
 		 *
 		 * This context enables the worker to log messages and report metrics
@@ -476,6 +557,11 @@ namespace kcenon::thread
 		mutable std::mutex current_job_mutex_;
 
 		/**
+		 * @brief Forward declaration for lazy work-stealing state bundle.
+		 */
+		struct stealing_context;
+
+		/**
 		 * @brief Monotonic generation incremented when @c job_queue_ is replaced.
 		 */
 		std::atomic<std::uint64_t> queue_generation_{0};
@@ -484,6 +570,11 @@ namespace kcenon::thread
 		 * @brief Worker-thread cache of @c job_queue_ to avoid locking @c queue_mutex_ on every do_work().
 		 */
 		std::shared_ptr<job_queue> worker_cached_queue_;
+
+		/**
+		 * @brief Worker-thread cache of @c queue_adapter_ synced under @c queue_mutex_.
+		 */
+		std::shared_ptr<pool_queue_adapter_interface> worker_cached_adapter_;
 
 		/**
 		 * @brief Generation corresponding to @c worker_cached_queue_.
@@ -508,14 +599,14 @@ namespace kcenon::thread
 		worker_policy policy_;
 
 		/**
-		 * @brief Local work-stealing deque for this worker.
-		 *
-		 * When work-stealing is enabled, jobs submitted to this worker
-		 * are stored in this deque. The owner (this worker) can push/pop
-		 * from the bottom (LIFO), while other workers can steal from the
-		 * top (FIFO).
+		 * @brief Lazy work-stealing state bundle (null until work-stealing is configured).
 		 */
-		std::unique_ptr<lockfree::work_stealing_deque<job*>> local_deque_;
+		std::unique_ptr<stealing_context> stealing_;
+
+		/**
+		 * @brief Atomic pointer to @c stealing_ (null until work-stealing is configured).
+		 */
+		std::atomic<stealing_context*> stealing_ptr_{nullptr};
 
 		/**
 		 * @brief Function to steal work from other workers.
@@ -542,6 +633,13 @@ namespace kcenon::thread
 		std::atomic<std::size_t> pool_worker_count_{1};
 
 		/**
+		 * @brief Atomically replaces job_queue_ / queue_adapter_ after waiting for active job completion.
+		 */
+		auto replace_queue(
+			std::shared_ptr<job_queue> next_queue,
+			std::shared_ptr<pool_queue_adapter_interface> next_adapter) -> void;
+
+		/**
 		 * @brief Try to get a job from local deque first, then global queue.
 		 * @return A unique_ptr to the job, or nullptr if no work available.
 		 */
@@ -552,6 +650,21 @@ namespace kcenon::thread
 		 * @return A unique_ptr to the stolen job, or nullptr if stealing failed.
 		 */
 		[[nodiscard]] std::unique_ptr<job> try_steal_work();
+
+		/**
+		 * @brief Executes one burst item and updates timing, tracing, cancellation, and metrics.
+		 */
+		auto execute_job_item(std::unique_ptr<job>& current_job,
+		                      const cancellation_token& local_worker_token,
+		                      bool log_debug,
+		                      bool has_monitoring,
+		                      std::optional<common::VoidResult>& last_error) -> void;
+
+		/**
+		 * @brief Work-stealing execution path kept out of @c do_work() to avoid stack/register bloat
+		 *        on default non-stealing workers.
+		 */
+		[[nodiscard]] auto do_work_with_stealing(stealing_context* sc) -> common::VoidResult;
 	};
 } // namespace kcenon::thread
 

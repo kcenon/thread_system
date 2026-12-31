@@ -1,0 +1,68 @@
+name: External Comparison Benchmarks
+
+on:
+  workflow_dispatch:
+    inputs:
+      repetitions:
+        description: 'Number of repetitions per benchmark'
+        required: false
+        default: '5'
+        type: string
+
+permissions:
+  contents: read
+
+jobs:
+  external-comparison:
+    name: External Comparison (Ubuntu 24.04)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 45
+
+    steps:
+      - name: Checkout thread_system
+        uses: actions/checkout@v7
+
+      - name: Checkout common_system
+        uses: actions/checkout@v7
+        with:
+          repository: kcenon/common_system
+          ref: main
+          path: common_system
+
+      - name: Install build dependencies
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y cmake ninja-build g++ libtbb-dev
+
+      - name: Configure and build external comparison benchmarks
+        run: |
+          cmake -B build-ext -G Ninja \
+            -DCMAKE_BUILD_TYPE=Release \
+            -DCMAKE_C_COMPILER=gcc \
+            -DCMAKE_CXX_COMPILER=g++ \
+            -DKCENON_WITH_COMMON_SYSTEM=ON \
+            -DBUILD_TESTING=OFF \
+            -DBUILD_INTEGRATION_TESTS=OFF \
+            -DTHREAD_BUILD_EXTERNAL_BENCHMARKS=ON
+          cmake --build build-ext --target external_comparison_benchmarks -j
+
+      - name: Run pool and queue external comparisons
+        run: |
+          mkdir -p ext-results
+          REPS="${{ github.event.inputs.repetitions || '5' }}"
+          ./build-ext/bin/pool_comparison_benchmark --reps "$REPS" \
+            --json ext-results/pool-comparison.json \
+            --markdown ext-results/pool-comparison.md
+          ./build-ext/bin/queue_comparison_benchmark --reps "$REPS" \
+            --json ext-results/queue-comparison.json \
+            --markdown ext-results/queue-comparison.md
+          cat ext-results/pool-comparison.md >> "$GITHUB_STEP_SUMMARY"
+          echo "" >> "$GITHUB_STEP_SUMMARY"
+          cat ext-results/queue-comparison.md >> "$GITHUB_STEP_SUMMARY"
+
+      - name: Upload comparison artifacts
+        uses: actions/upload-artifact@v7
+        with:
+          name: external-comparison-results
+          path: ext-results/
+          retention-days: 30

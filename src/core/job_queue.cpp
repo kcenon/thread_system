@@ -383,6 +383,29 @@ namespace kcenon::thread
 		return value;  // Return moved job (caller takes ownership)
 	}
 
+	auto job_queue::notify_waiter() noexcept -> void
+	{
+		if (timed_waiters_.load(std::memory_order_acquire) == 0)
+		{
+			return;
+		}
+
+		bool should_notify = false;
+		{
+			std::scoped_lock<std::mutex> lock(mutex_);
+			if (waiters_ > 0 && external_wakeups_ < waiters_ && !stop_.load(std::memory_order_relaxed))
+			{
+				++external_wakeups_;
+				should_notify = true;
+			}
+		}
+
+		if (should_notify)
+		{
+			condition_.notify_one();
+		}
+	}
+
 	auto job_queue::dequeue_wait_for(std::chrono::nanoseconds timeout)
 		-> common::Result<std::unique_ptr<job>>
 	{
@@ -398,30 +421,52 @@ namespace kcenon::thread
 				{
 					std::size_t& waiters;
 					std::size_t& pending;
+					std::size_t& external;
+					std::atomic<std::size_t>& timed_waiters;
 					~waiter_guard()
 					{
+						timed_waiters.fetch_sub(1, std::memory_order_relaxed);
 						--waiters;
 						if (pending > waiters)
 						{
 							pending = waiters;
 						}
+						if (external > waiters)
+						{
+							external = waiters;
+						}
 					}
 				};
+				timed_waiters_.fetch_add(1, std::memory_order_seq_cst);
 				++waiters_;
-				waiter_guard guard{waiters_, pending_wakeups_};
+				waiter_guard guard{waiters_, pending_wakeups_, external_wakeups_, timed_waiters_};
 				while (queue_.empty() && !stop_.load())
 				{
+					if (external_wakeups_ > 0)
+					{
+						--external_wakeups_;
+						break;
+					}
 					if (condition_.wait_until(lock, deadline) == std::cv_status::timeout)
 					{
 						if (!queue_.empty() && pending_wakeups_ > 0)
 						{
 							--pending_wakeups_;
 						}
+						if (external_wakeups_ > 0)
+						{
+							--external_wakeups_;
+						}
 						break;
 					}
 					if (pending_wakeups_ > 0)
 					{
 						--pending_wakeups_;
+					}
+					if (external_wakeups_ > 0)
+					{
+						--external_wakeups_;
+						break;
 					}
 				}
 			}
@@ -674,6 +719,7 @@ namespace kcenon::thread
 			queue_.clear();
 			atomic_size_.store(0, std::memory_order_release);
 			pending_wakeups_ = 0;
+			external_wakeups_ = 0;
 			has_waiters = (waiters_ > 0);
 		}
 
@@ -729,6 +775,7 @@ namespace kcenon::thread
 			// Prevent new jobs from being added
 			stop_.store(true);
 			pending_wakeups_ = 0;
+			external_wakeups_ = 0;
 		}
 
 		// Wake all threads waiting in dequeue() outside the lock

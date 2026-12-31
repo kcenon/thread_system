@@ -14,6 +14,7 @@
 #include <kcenon/thread/core/thread_pool.h>
 #include <kcenon/thread/core/worker_policy.h>
 #include <kcenon/thread/interfaces/thread_context.h>
+#include <kcenon/thread/queue/adaptive_job_queue.h>
 #include <kcenon/thread/pool_policies/circuit_breaker_policy.h>
 #include <kcenon/thread/pool_policies/autoscaling_pool_policy.h>
 #include <kcenon/thread/pool_policies/work_stealing_pool_policy.h>
@@ -119,6 +120,20 @@ namespace kcenon::thread
 		 */
 		thread_pool_builder& with_queue_adapter(
 			std::unique_ptr<pool_queue_adapter_interface> adapter);
+
+		/**
+		 * @brief Configures an adaptive mutex/lock-free queue backend.
+		 * @param policy Adaptive selection policy (default: balanced).
+		 * @return Reference to this builder for chaining.
+		 */
+		thread_pool_builder& with_adaptive_queue(
+			adaptive_job_queue::policy policy = adaptive_job_queue::policy::balanced);
+
+		/**
+		 * @brief Configures the segmented lock-free MPMC queue backend.
+		 * @return Reference to this builder for chaining.
+		 */
+		thread_pool_builder& with_lockfree_queue();
 
 		/**
 		 * @brief Adds circuit breaker protection.
